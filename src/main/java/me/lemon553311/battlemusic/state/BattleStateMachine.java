@@ -383,7 +383,9 @@ public class BattleStateMachine {
 
 	private void showProblem(LocalPlayer player, String message) {
 		String text = "[Battle Music] " + message;
-		//? if >=1.19 {
+		//? if >=26.1 {
+		/*player.sendSystemMessage(Component.literal(text));
+		*///?} else if >=1.19 {
 		player.displayClientMessage(Component.literal(text), false);
 		//?} else {
 		/*player.displayClientMessage(new TextComponent(text), false);
