@@ -20,6 +20,10 @@ public class LocalPlayer extends Player {
 		this.health = health;
 	}
 
+	public boolean isDeadOrDying() {
+		return health <= 0.0F;
+	}
+
 	public boolean isOnFire() {
 		return onFire;
 	}

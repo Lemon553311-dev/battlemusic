@@ -9,6 +9,7 @@ import org.lwjgl.system.MemoryUtil;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
+import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -31,6 +32,7 @@ public class MusicChannel {
 
 	private final AudioEngine engine;
 	private final String name;
+	private final LineFactory lineFactory;
 
 	private volatile float currentGain = 0f;  // 0..1, pre-master
 	private volatile float targetGain = 0f;
@@ -49,8 +51,22 @@ public class MusicChannel {
 	private volatile long playbackFrame = 0L;
 
 	public MusicChannel(AudioEngine engine, String name) {
+		this(engine, name, MusicChannel::systemLine);
+	}
+
+	@FunctionalInterface
+	interface LineFactory {
+		SourceDataLine get(DataLine.Info info) throws LineUnavailableException;
+	}
+
+	MusicChannel(AudioEngine engine, String name, LineFactory lineFactory) {
 		this.engine = engine;
 		this.name = name;
+		this.lineFactory = lineFactory;
+	}
+
+	private static SourceDataLine systemLine(DataLine.Info info) throws LineUnavailableException {
+		return (SourceDataLine) AudioSystem.getLine(info);
 	}
 
     // Load + start from the beginning. Resets gain to 0.
@@ -186,7 +202,9 @@ public class MusicChannel {
 			BattleMusicClient.debug("[{}] stopping playback thread", name);
 			t.interrupt(); // wake it if blocked, the gate above guarantees it cannot resume
 		}
-	}	private void streamLoop(Path path, boolean loop, long startFrame, double startSeconds, AtomicBoolean alive) {
+	}
+
+	private void streamLoop(Path path, boolean loop, long startFrame, double startSeconds, AtomicBoolean alive) {
 		long decoder = NULL;
 		SourceDataLine line = null;
 		ShortBuffer pcm = null;
@@ -252,7 +270,7 @@ public class MusicChannel {
 
 			AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false); // signed, little-endian
 			DataLine.Info dlInfo = new DataLine.Info(SourceDataLine.class, format);
-			line = (SourceDataLine) AudioSystem.getLine(dlInfo);
+			line = lineFactory.get(dlInfo);
 			// small explicit buffer (~2 chunks): the default is often ~0.5s+, and since
 			// gain is baked in at write time, fades would lag by the whole buffer
 			line.open(format, SAMPLES_PER_CHUNK * channels * 2 * 2);

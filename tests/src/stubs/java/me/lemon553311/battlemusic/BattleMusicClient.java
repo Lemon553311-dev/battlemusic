@@ -29,6 +29,8 @@ public final class BattleMusicClient {
 		// no-op: production debug logging is off in tests
 	}
 
+	public static void onHeavyFromLowHp() {}
+
 	/** Minimal logger matching the call shapes production code uses. */
 	public static final class StubLogger {
 		public void info(String message, Object... args) {}

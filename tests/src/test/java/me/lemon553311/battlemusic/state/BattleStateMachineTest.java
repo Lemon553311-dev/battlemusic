@@ -1,0 +1,308 @@
+package me.lemon553311.battlemusic.state;
+
+import me.lemon553311.battlemusic.BattleMusicClient;
+import me.lemon553311.battlemusic.audio.AudioEngine;
+import me.lemon553311.battlemusic.audio.MusicChannel;
+import me.lemon553311.battlemusic.audio.MusicLibrary;
+import me.lemon553311.battlemusic.config.BattleMusicConfig;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.player.Player;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class BattleStateMachineTest {
+	private static final long STEP_NANOS = 250_000_000L;
+
+	@TempDir Path temp;
+	private final BattleMusicConfig config = new BattleMusicConfig();
+	private final AudioEngine engine = new AudioEngine();
+	private final ClientLevel world = new ClientLevel();
+	private final LocalPlayer player = new LocalPlayer();
+	private final TestChannel regular = new TestChannel(engine, "regular");
+	private final TestChannel heavy = new TestChannel(engine, "heavy");
+	private MusicLibrary library;
+	private BattleStateMachine battle;
+	private Path regularTrack;
+	private Path heavyTrack;
+	private long now = 1L;
+	private int vanillaStops;
+
+	@BeforeEach
+	void setUp() throws Exception {
+		config.aggroMobCount = 2;
+		config.resumeAggroMobCount = 1;
+		config.fadeInDurationSeconds = 0.5;
+		config.heavyCrossfadeSeconds = 0.5;
+		config.fadeOutDelaySeconds = 0.5;
+		config.fadeOutDurationSeconds = 0.5;
+		config.resumeWithinSeconds = 0.5;
+		BattleMusicClient.setConfig(config);
+		engine.init();
+		library = new MusicLibrary(temp);
+		library.ensureFolders();
+		regularTrack = Files.createFile(temp.resolve(MusicLibrary.REGULAR_DIR).resolve("regular.ogg"));
+		heavyTrack = Files.createFile(temp.resolve(MusicLibrary.HEAVY_DIR).resolve("heavy.ogg"));
+		library.rescan();
+		world.addEntity(player);
+		battle = new BattleStateMachine(config, engine, library, () -> now, regular, heavy);
+	}
+
+	@AfterEach
+	void tearDown() {
+		battle.reset();
+		engine.shutdown();
+		BattleMusicClient.setConfig(null);
+	}
+
+	@Test
+	void thresholdStartsRegularAndLowHealthCrossfadesToLatchedHeavy() {
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded());
+		assertEquals(0, vanillaStops);
+
+		addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(regularTrack, regular.getLoaded());
+		assertEquals(1f, regular.getCurrentGain());
+		assertTrue(vanillaStops > 0);
+
+		player.setHealth((float) config.heavyHealthThreshold);
+		tick();
+		assertEquals(heavyTrack, heavy.getLoaded());
+		assertEquals(0.5f, regular.getCurrentGain());
+		assertEquals(0.5f, heavy.getCurrentGain());
+
+		player.setHealth(20f);
+		tick();
+		tick();
+		assertNull(regular.getLoaded());
+		assertEquals(1f, heavy.getCurrentGain());
+		assertEquals(1, regular.starts);
+		assertEquals(1, heavy.starts);
+	}
+
+	@Test
+	void mobGraceThenHeavyResumeUsesSavedFrameAndLowerThreshold() {
+		fadeOutOfHeavyBattle();
+
+		tick();
+		assertNull(heavy.getLoaded(), "the fade should stop the old playback");
+		addAggressiveMob();
+		tick(); // exactly at the resume deadline
+
+		assertNull(regular.getLoaded());
+		assertEquals(heavyTrack, heavy.getLoaded());
+		assertEquals(12345L, heavy.startFrame);
+		assertEquals(2, heavy.starts);
+	}
+
+	@Test
+	void expiredResumeRequiresTheFullThresholdAndStartsFresh() {
+		fadeOutOfHeavyBattle();
+		tick();
+		tick();
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+
+		addAggressiveMob();
+		tick();
+		assertEquals(regularTrack, regular.getLoaded());
+		assertEquals(0L, regular.startFrame);
+		assertEquals(1, heavy.starts);
+	}
+
+	@Test
+	void pauseHoldsPvpTimeoutAndFadeAndPvpOnlySkipsMobGrace() {
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.REGULAR;
+		config.playerDamageWindowSeconds = 0.05;
+		config.playerCombatTimeoutSeconds = 1.0;
+		beginPvpBattle();
+		assertEquals(regularTrack, regular.getLoaded());
+		assertNull(heavy.getLoaded(), "PvP regular selection holds even at low HP");
+		assertEquals(0.5f, regular.getCurrentGain());
+
+		for (int i = 0; i < 20; i++) tick(true);
+		assertEquals(0.5f, regular.getCurrentGain());
+		assertEquals(1f, regular.getTargetGain());
+
+		tick(); // last tick in the damage window refreshes the timeout
+		assertEquals(1f, regular.getCurrentGain());
+		tick();
+		tick();
+		assertEquals(1f, regular.getTargetGain());
+		tick();
+		assertEquals(0f, regular.getTargetGain(), "PvP timeout should fade without mob grace");
+		tick();
+		assertNull(regular.getLoaded());
+	}
+
+	@Test
+	void defaultPvpPoolStartsHeavy() {
+		beginPvpBattle();
+
+		assertEquals(heavyTrack, heavy.getLoaded());
+		assertNull(regular.getLoaded());
+	}
+
+	@Test
+	void bothPvpPoolCanSelectAHeavyFileWithoutEnteringHeavyPhase() {
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.BOTH;
+		BattleMusicConfig.SongSetting disabled = new BattleMusicConfig.SongSetting();
+		disabled.weight = 0.0;
+		config.songSettings.put(MusicLibrary.REGULAR_DIR + "/regular.ogg", disabled);
+
+		beginPvpBattle();
+		tick();
+
+		assertEquals(heavyTrack, regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void respawnClearsMusicAndDeathScreenResumePoint() {
+		addAggressiveMob();
+		Creeper second = addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(regularTrack, regular.getLoaded());
+
+		player.setHealth(0f);
+		tick();
+		assertEquals(regularTrack, regular.getLoaded(), "music should hold on the death screen");
+		for (int i = 1; i < 60; i++) tick(); // 15-second death hold expires
+		assertEquals(0f, regular.getTargetGain());
+		assertEquals(regularTrack, regular.getLoaded());
+
+		world.removeEntity(second);
+		player.setHealth(20f);
+		tick();
+		assertNull(regular.getLoaded());
+		tick();
+		assertNull(regular.getLoaded(), "respawn must discard the previous battle's resume window");
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void disconnectClearsFadingMusicAndResumePoint() {
+		fadeOutOfHeavyBattle();
+		assertEquals(heavyTrack, heavy.getLoaded());
+
+		battle.reset();
+		assertNull(heavy.getLoaded());
+		assertEquals(0f, heavy.getCurrentGain());
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	private void fadeOutOfHeavyBattle() {
+		Creeper first = addAggressiveMob();
+		Creeper second = addAggressiveMob();
+		player.setHealth(4f);
+		tick();
+		tick();
+		tick();
+		assertEquals(heavyTrack, heavy.getLoaded());
+		heavy.playbackFrame = 12345L;
+
+		world.removeEntity(first);
+		world.removeEntity(second);
+		player.setHealth(20f);
+		tick();
+		assertEquals(1f, heavy.getTargetGain(), "losing all mobs should start grace");
+		tick();
+		assertEquals(0f, heavy.getTargetGain(), "grace should end at the configured deadline");
+	}
+
+	private void beginPvpBattle() {
+		Player attacker = new Player();
+		attacker.setPos(3, 0, 0);
+		attacker.setYHeadRot(90);
+		world.addEntity(attacker);
+		player.setHealth(10f);
+		tick();
+		attacker.swinging = true;
+		player.setHealth(4f);
+		player.hurtTime = 10;
+		tick();
+		attacker.swinging = false;
+	}
+
+	private Creeper addAggressiveMob() {
+		Creeper mob = new Creeper();
+		mob.setPos(3, 0, 0);
+		mob.setIgnited(true);
+		world.addEntity(mob);
+		return mob;
+	}
+
+	private void tick() {
+		tick(false);
+	}
+
+	private void tick(boolean paused) {
+		now += STEP_NANOS;
+		battle.onClientTick(player, world, paused, 1f, () -> vanillaStops++);
+	}
+
+	/** Uses the real fade math while replacing worker playback and its reported frame. */
+	private static final class TestChannel extends MusicChannel {
+		private Path track;
+		private long startFrame;
+		private long playbackFrame;
+		private int starts;
+		private boolean stopAtZero;
+
+		TestChannel(AudioEngine engine, String name) {
+			super(engine, name);
+		}
+
+		@Override
+		public boolean start(Path track, boolean loop, long frame, double seconds) {
+			hardStop();
+			this.track = track;
+			startFrame = frame;
+			playbackFrame = frame;
+			starts++;
+			return true;
+		}
+
+		@Override
+		public void fadeTo(float target, double seconds, boolean stopAtZero) {
+			super.fadeTo(target, seconds, stopAtZero);
+			this.stopAtZero = stopAtZero;
+		}
+
+		@Override
+		public void update(double dtSeconds) {
+			super.update(dtSeconds);
+			if (stopAtZero && !isAudible()) track = null;
+		}
+
+		@Override
+		public void hardStop() {
+			super.hardStop();
+			track = null;
+			stopAtZero = false;
+		}
+
+		@Override public Path getLoaded() { return track; }
+		@Override public boolean isLoaded() { return track != null; }
+		@Override public boolean isFinished() { return track == null; }
+		@Override public long getPlaybackFrame() { return playbackFrame; }
+	}
+}

@@ -1,45 +1,49 @@
-# Unit tests
+# Battle Music tests
 
-Plain-JUnit suites for the game-boot-free logic. No Minecraft download, no
-Loom, no game boot: the module compiles a slice of `src/main/java` raw
-against hand-written stand-ins, so a full run takes seconds.
+## Game-free JUnit suite
 
-## Layout
+The plain Java test module compiles production sources against small Minecraft
+stand-ins. The combat scenarios run the real state machine, detectors,
+playlist lookup, and fade math with a controllable tick clock. The audio tests
+run the production playback worker with native STB Vorbis and record PCM at
+the Java Sound line. This suite needs no Minecraft download or audio device.
 
-- `build.gradle.kts` — plain `java` plugin only (never a Loom plugin, per the
-  three-build-scripts rule). Copies the production slice into
-  `build/generated-prod-slice` and compiles it with `src/stubs/java`.
-- `src/stubs/java` — stand-ins for the Minecraft/loader types the slice
-  touches (`net.minecraft.*`, plus same-package `BattleMusicClient` and
-  `platform/Platform`). Faithful where behavior matters (`Mth.wrapDegrees`,
-  distance math); deliberately dumb elsewhere (`ClientLevel` ignores the
-  query box; tests control membership explicitly).
-- `src/test/java` — the suites, in packages mirroring production.
+The `unit-tests` CI job runs this suite. To run it on a development machine
+with Gradle's JDK and dependencies available, use:
 
-## Production slice (`copyProdSlice` in build.gradle.kts)
+```sh
+./gradlew :tests:test --configure-on-demand --no-daemon
+```
 
-`BattleMusicConfig`, `AudioEngine`, `MusicChannel`, `MusicLibrary`,
-`AggroTracker`, `BossDetector`, `HostileStateSignals`,
-`PlayerDamageTracker`, `TotemEdgeDetector`.
+The HTML report lives in `tests/build/reports/tests/test/index.html`.
 
-Stonecutter `//?` files compile as-is (else-branches live by default),
-which matches the 1.21.8 API shape. The few 26.3 one-liner renames
-(`Enderman`, `isSwinging()`) are covered by the per-target CI compiles,
-not here. If you add a `//?` gate to a sliced file, keep the else-branch
-compilable against the stubs.
+### Layout
 
-## Running
+- `copyProdSlice` copies selected production sources into `build/generated-prod-slice`.
+  The checked-in Stonecutter branches match the 1.21.8 stubs.
+- `src/stubs/java` supplies the Minecraft and loader stand-ins. Tests set
+  entity membership and raycast results directly. The real client test
+  exercises Minecraft's entity queries.
+- `src/test/java` mirrors production packages. Each suite resets the static
+  state it uses, including the playlist blacklist and stub config.
+- `src/fixtures` holds the recording line and generated one-second, 24 kHz
+  Vorbis sine tones. Both suites use these fixtures.
 
-CI only: the `unit-tests` job in `.github/workflows/release.yml` runs
-`./gradlew :tests:test --configure-on-demand --no-daemon`.
-It also runs fine locally with the same command (needs network once for
-JUnit/Gson/LWJGL jars from Maven Central), but per repo policy we let CI
-do it on this small codespace.
+## Fabric client smoke test
 
-## Static state hygiene
+Pull requests run the separate test mod in `src/gametest` on Fabric 1.21.8.
+It joins a flat world, moves a Wither into detection range, checks for
+heavy-track PCM, and verifies that disconnect stops and flushes playback.
+The GameTest runner closes the client automatically. The same task runs
+locally with a display or under Xvfb on Linux.
 
-Several tested classes hold static state (`MusicLibrary.UNPLAYABLE`,
-`Platform` root, `BattleMusicClient` config, the fake registry). Every
-suite resets what it touches in `@BeforeEach`/`@Test` setup (usually via
-`rescan()`, `setConfig(...)`, `setRoot(...)`, registry `clear()`), because
-Gradle may run all suites in one JVM.
+```sh
+./gradlew :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon
+```
+
+The test uses `versions/1.21.8-fabric/build/run/clientGameTest/` for its
+config, world, playlist, and logs. GitHub Actions uploads those logs when
+the job fails. The release matrix checks compilation across the supported
+targets. The smoke test covers the Fabric client lifecycle on 1.21.8, while
+HUD rendering, other loaders, and physical audio output need a matching
+runtime check.

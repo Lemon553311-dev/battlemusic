@@ -1,7 +1,6 @@
 package me.lemon553311.battlemusic.state;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
-import me.lemon553311.battlemusic.lastheart.LastHeartFeature;
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
@@ -10,13 +9,12 @@ import me.lemon553311.battlemusic.detection.AggroTracker;
 import me.lemon553311.battlemusic.detection.BossDetector;
 import me.lemon553311.battlemusic.detection.PlayerDamageTracker;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.sounds.SoundSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.LongSupplier;
 
 /**
  *
@@ -40,6 +38,7 @@ public class BattleStateMachine {
 
 	private final MusicChannel regularChannel;
 	private final MusicChannel heavyChannel;
+	private final LongSupplier nanoTime;
 
 	private Phase phase = Phase.IDLE;
 	private boolean battleActive = false;
@@ -77,28 +76,31 @@ public class BattleStateMachine {
 	private long clientTick = 0L;
 
 	public BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library) {
+		this(config, engine, library, System::nanoTime,
+				new MusicChannel(engine, "regular"), new MusicChannel(engine, "heavy"));
+	}
+
+	BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library,
+			LongSupplier nanoTime, MusicChannel regularChannel, MusicChannel heavyChannel) {
 		this.config = config;
 		this.engine = engine;
 		this.library = library;
 		this.aggro = new AggroTracker(config);
 		this.bosses = new BossDetector(config);
 		this.damage = new PlayerDamageTracker(config);
-		this.regularChannel = new MusicChannel(engine, "regular");
-		this.heavyChannel = new MusicChannel(engine, "heavy");
+		this.nanoTime = nanoTime;
+		this.regularChannel = regularChannel;
+		this.heavyChannel = heavyChannel;
 	}
 
-	public void onClientTick(Minecraft client) {
+	public void onClientTick(LocalPlayer player, ClientLevel world, boolean paused,
+			float musicVolume, Runnable stopVanillaMusic) {
 		double dt = computeDeltaSeconds();
 
 		if (!engine.isReady()) return;
 
-		float mcVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
-				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
-		regularChannel.setOutputVolume(mcVolume);
-		heavyChannel.setOutputVolume(mcVolume);
-
-		LocalPlayer player = client.player;
-		ClientLevel world = client.level;
+		regularChannel.setOutputVolume(musicVolume);
+		heavyChannel.setOutputVolume(musicVolume);
 
 		if (!config.enabled || player == null || world == null) {
 			// Animate fades down but do not evaluate detection.
@@ -110,12 +112,12 @@ public class BattleStateMachine {
 			return;
 		}
 
-		if (client.isPaused()) {
+		if (paused) {
 			// singleplayer pause: HOLD the battle instead of ending it. fading here
 			// also wiped the pvp timers, so pausing mid-duel killed the music for good.
 			// freeze everything and pick it back up on unpause: fades must not
 			// advance either, so the channels are deliberately not ticked here.
-			suppressVanillaMusic(client);
+			suppressVanillaMusic(stopVanillaMusic);
 			return;
 		}
 
@@ -218,15 +220,14 @@ public class BattleStateMachine {
 
 		// keep vanilla's music stopped while ours is audible, it would otherwise
 		// start a track on top of the battle music
-		suppressVanillaMusic(client);
+		suppressVanillaMusic(stopVanillaMusic);
 
 		tickChannels(dt);
 	}
 
-	private void suppressVanillaMusic(Minecraft client) {
-		// verified present on 26.3 too (same method on the non-obfuscated client)
+	private void suppressVanillaMusic(Runnable stopVanillaMusic) {
 		if (regularChannel.isAudible() || heavyChannel.isAudible()) {
-			client.getMusicManager().stopPlaying();
+			stopVanillaMusic.run();
 		}
 	}
 
@@ -271,7 +272,7 @@ public class BattleStateMachine {
 		} else if (lowHp) {
 			engageHeavy(true);
 			// last-heart visual only when low hp alone made it heavy, never for pvp
-			if (!playerCombatHot) notifyHeavyFromLowHp();
+			if (!playerCombatHot) BattleMusicClient.onHeavyFromLowHp();
 		} else if (playerCombatHot) {
 			engageHeavy(true);
 		} else if (resumeWasHeavy && canResume(resumeHeavyFile)) {
@@ -301,15 +302,9 @@ public class BattleStateMachine {
 			engageHeavy(false);
 			// last-heart visual only when low hp is the sole reason
 			if (lowHpForcesHeavy && !boss && !manyMobs && !playerCombatHot) {
-				notifyHeavyFromLowHp();
+				BattleMusicClient.onHeavyFromLowHp();
 			}
 		}
-	}
-
-	// fire the "Last Heart Standing" visual (no-op unless enabled)
-	private void notifyHeavyFromLowHp() {
-		LastHeartFeature f = BattleMusicClient.lastHeart();
-		if (f != null) f.onHeavyFromLowHp();
 	}
 
 	private void engageRegular(boolean allowResume) {
@@ -494,7 +489,7 @@ public class BattleStateMachine {
 			resumeHeavyFile = null;
 		}
 		if (remembered) {
-			resumeStampNanos = System.nanoTime();
+			resumeStampNanos = nanoTime.getAsLong();
 			BattleMusicClient.debug("Remembered resume point: regular={}@{}, heavy={}@{}",
 					resumeRegularFile == null ? "<none>" : resumeRegularFile.getFileName(), resumeRegularFrame,
 					resumeHeavyFile == null ? "<none>" : resumeHeavyFile.getFileName(), resumeHeavyFrame);
@@ -504,7 +499,7 @@ public class BattleStateMachine {
 	// true if file is a readable, decodable resume target within the cooldown window
 	private boolean canResume(Path file) {
 		if (!config.battleResumeEnabled || file == null || resumeStampNanos == 0L) return false;
-		double age = (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0;
+		double age = (nanoTime.getAsLong() - resumeStampNanos) / 1_000_000_000.0;
 		return age <= config.resumeWithinSeconds && Files.isReadable(file) && MusicLibrary.isPlayable(file);
 	}
 
@@ -513,7 +508,7 @@ public class BattleStateMachine {
 
 	private boolean inResumeWindow() {
 		if (!config.battleResumeEnabled || resumeStampNanos == 0L) return false;
-		double age = (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0;
+		double age = (nanoTime.getAsLong() - resumeStampNanos) / 1_000_000_000.0;
 		return age <= config.resumeWithinSeconds;
 	}
 
@@ -587,7 +582,7 @@ public class BattleStateMachine {
 	}
 
 	private double computeDeltaSeconds() {
-		long now = System.nanoTime();
+		long now = nanoTime.getAsLong();
 		if (lastTickNanos == 0L) {
 			lastTickNanos = now;
 			return 1.0 / 20.0;

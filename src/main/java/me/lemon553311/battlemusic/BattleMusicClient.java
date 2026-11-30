@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 //?}
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.sounds.SoundSource;
 
 //? if >=1.17 {
 import org.slf4j.Logger;
@@ -106,7 +107,11 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	/** every client tick -> drive the state machine */
 	public static void onEndClientTick(Minecraft client) {
-		if (stateMachine != null) stateMachine.onClientTick(client);
+		if (stateMachine == null) return;
+		float musicVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
+				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
+		stateMachine.onClientTick(client.player, client.level, client.isPaused(), musicVolume,
+				() -> client.getMusicManager().stopPlaying());
 	}
 
 	/** left a world/server -> stop the music */
@@ -137,5 +142,9 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	public static LastHeartFeature lastHeart() {
 		return lastHeart;
+	}
+
+	public static void onHeavyFromLowHp() {
+		if (lastHeart != null) lastHeart.onHeavyFromLowHp();
 	}
 }
