@@ -13,10 +13,17 @@ import me.lemon553311.battlemusic.detection.PlayerDamageTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+//? if >=1.19 {
+import net.minecraft.network.chat.Component;
+//?} else {
+/*import net.minecraft.network.chat.TextComponent;
+*///?}
 import net.minecraft.sounds.SoundSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Map;
 
 /**
  *
@@ -33,6 +40,7 @@ public class BattleStateMachine {
 
 	private static final long LIBRARY_RETRY_TICKS = 20L;
 	private static final long PLAYBACK_RETRY_TICKS = 40L;
+	private static final long PROBLEM_NOTICE_TICKS = 200L;
 	private static final double DEATH_HOLD_MAX_SECONDS = 15.0;
 
 	private final BattleMusicConfig config;
@@ -53,7 +61,11 @@ public class BattleStateMachine {
 	private MusicChannel pendingChannel;
 	private boolean continuingPlaylist;
 	private long nextTrackAttemptTick;
+	private long nextProblemNoticeTick;
 	private boolean lastHeartPending;
+	// Null in Heavy Playlist mode. An encounter keeps its original seek points.
+	private Map<Path, Double> battleSeekPoints;
+	private boolean emptySeekNoticeShown;
 
 	private ClientLevel lastWorld;
 	private LocalPlayer lastPlayer;
@@ -72,6 +84,8 @@ public class BattleStateMachine {
 	private long resumeFrame = -1L;
 	private long resumeStampNanos;
 	private Phase resumePhase = Phase.IDLE;
+	private Double resumeSeekSeconds;
+	private BasicFileAttributes resumeFileVersion;
 
 	private long lastTickNanos = 0L;
 	private double debugAccum = 0.0;
@@ -216,7 +230,7 @@ public class BattleStateMachine {
 			}
 		}
 
-		if (battleActive) tickPlayback();
+		if (battleActive) tickPlayback(player);
 		tickChannels(dt);
 		suppressVanillaMusic(client);
 	}
@@ -230,6 +244,7 @@ public class BattleStateMachine {
 
 	private void startBattle(LocalPlayer player, boolean boss, boolean playerCombatHot, int count) {
 		library.rescanIfChanged();
+		battleSeekPoints = config.seekMode ? library.seekPoints() : null;
 		battleActive = true;
 		graceSecondsLeft = 0.0;
 		battleHeldByMobsOrBoss = count > 0 || boss;
@@ -261,49 +276,67 @@ public class BattleStateMachine {
 			lastHeartPending = lowHp && !boss && !manyMobs && !playerCombatHot;
 			nextTrackAttemptTick = clientTick;
 			continuingPlaylist = false;
-			cancelPendingStart();
+			if (battleSeekPoints == null) cancelPendingStart();
 		}
 	}
 
-	private void tickPlayback() {
+	private void tickPlayback(LocalPlayer player) {
+		boolean seekMode = battleSeekPoints != null;
 		if (pendingChannel != null) {
 			if (pendingChannel.isReady()) {
 				MusicChannel next = pendingChannel;
 				pendingChannel = null;
+				if (seekMode && phase == Phase.HEAVY) next.jumpToHeavy();
 				activateTrack(next);
 				return;
 			}
 			if (!pendingChannel.isFinished()) return;
 			// A bad decode was already excluded by the library. Device and I/O
 			// errors may recover, so retry them after a short cooldown.
-			delayAfterFailure(pendingChannel.getLoaded());
+			reportPlaybackFailure(player, pendingChannel.getLoaded(), pendingChannel.hasInvalidSeekPoint());
 			cancelPendingStart();
 		}
 
 		if (activeChannel != null && activeChannel.isFinished()) {
 			continuingPlaylist = activeChannel.completedNaturally() && playingPhase == phase;
-			if (!continuingPlaylist && playingPhase == phase && activeChannel.getLoaded() != null) {
-				delayAfterFailure(activeChannel.getLoaded());
+			if (!continuingPlaylist && (seekMode || playingPhase == phase) && activeChannel.getTargetGain() > 0f
+					&& activeChannel.getLoaded() != null) {
+				reportPlaybackFailure(player, activeChannel.getLoaded(), activeChannel.hasInvalidSeekPoint());
 			}
 			activeChannel = null;
+		}
+		if (seekMode && activeChannel != null && activeChannel.getTargetGain() > 0f
+				&& playingPhase == Phase.REGULAR && phase == Phase.HEAVY && activeChannel.jumpToHeavy()) {
+			playingPhase = Phase.HEAVY;
+			showLastHeartIfPending();
+			return;
 		}
 		if (activeChannel != null && playingPhase == phase && activeChannel.getTargetGain() > 0f) return;
 		if (clientTick < nextTrackAttemptTick) return;
 
 		library.rescanIfChanged();
-		boolean resume = resumePhase == phase && canResume();
+		boolean resume = resumePhase == phase && (!seekMode || battleSeekPoints.containsKey(resumeFile)) && canResume();
 		Path current = activeChannel == null ? null : activeChannel.getLoaded();
-		int regular = library.eligibleRegularCount();
-		int heavy = library.eligibleHeavyCount();
-		boolean both = phase == Phase.REGULAR && regularUsesBothPool;
-		boolean heavyPool = phase == Phase.HEAVY ? heavy > 0 : regular == 0 && heavy > 0;
-		int eligible = both ? regular + heavy : (heavyPool ? heavy : regular);
-
 		Path track;
-		if (resume) track = resumeFile;
-		else if (both) track = library.pickBoth();
-		else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
+		int eligible = 0;
+		if (seekMode) {
+			track = resume ? resumeFile : library.pickSeek(battleSeekPoints);
+		} else {
+			int regular = library.eligibleRegularCount();
+			int heavy = library.eligibleHeavyCount();
+			boolean both = phase == Phase.REGULAR && regularUsesBothPool;
+			boolean heavyPool = phase == Phase.HEAVY ? heavy > 0 : regular == 0 && heavy > 0;
+			eligible = both ? regular + heavy : (heavyPool ? heavy : regular);
+			if (resume) track = resumeFile;
+			else if (both) track = library.pickBoth();
+			else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
+		}
 		if (track == null) {
+			if (seekMode && !emptySeekNoticeShown) {
+				emptySeekNoticeShown = true;
+				showProblem(player, "No playable Seek Mode songs. In Songs, set Heavy starts at and a positive "
+						+ "Frequency for an Ogg Vorbis track.");
+			}
 			nextTrackAttemptTick = clientTick + LIBRARY_RETRY_TICKS;
 			return;
 		}
@@ -321,11 +354,40 @@ public class BattleStateMachine {
 			finishResumePoint();
 		}
 		next.setTrackGain(library.effectiveVolumeFor(track));
-		if (next.start(track, eligible <= 1, frame, library.startSecondsFor(track))) {
+		boolean started = seekMode
+				? next.startSeek(track, battleSeekPoints.get(track), phase == Phase.HEAVY, frame)
+				: next.start(track, eligible <= 1, frame, library.startSecondsFor(track));
+		if (started) {
 			pendingChannel = next;
+		} else {
+			reportPlaybackFailure(player, track, false);
+		}
+	}
+
+	private void reportPlaybackFailure(LocalPlayer player, Path track, boolean invalidSeekPoint) {
+		if (battleSeekPoints != null) {
+			battleSeekPoints.remove(track);
+			if (track != null && track.equals(resumeFile)) clearResumePoint();
 		} else {
 			delayAfterFailure(track);
 		}
+		if (track == null || clientTick < nextProblemNoticeTick) return;
+		nextProblemNoticeTick = clientTick + PROBLEM_NOTICE_TICKS;
+		String file = track.getFileName().toString();
+		if (invalidSeekPoint) {
+			showProblem(player, file + " has an invalid Heavy starts at timestamp. Use a point inside the song.");
+		} else {
+			showProblem(player, "Could not play " + file + ". Check that it is Ogg Vorbis and see the game log.");
+		}
+	}
+
+	private void showProblem(LocalPlayer player, String message) {
+		String text = "[Battle Music] " + message;
+		//? if >=1.19 {
+		player.displayClientMessage(Component.literal(text), false);
+		//?} else {
+		/*player.displayClientMessage(new TextComponent(text), false);
+		*///?}
 	}
 
 	private void delayAfterFailure(Path track) {
@@ -351,7 +413,12 @@ public class BattleStateMachine {
 		playingPhase = phase;
 		continuingPlaylist = false;
 		clearResumePoint();
+		if (battleSeekPoints != null) emptySeekNoticeShown = false;
 
+		showLastHeartIfPending();
+	}
+
+	private void showLastHeartIfPending() {
 		if (lastHeartPending && phase == Phase.HEAVY) {
 			lastHeartPending = false;
 			LastHeartFeature feature = BattleMusicClient.lastHeart();
@@ -374,6 +441,8 @@ public class BattleStateMachine {
 			resumeFile = activeChannel.getLoaded();
 			resumePhase = playingPhase;
 			resumeStampNanos = System.nanoTime();
+			resumeSeekSeconds = activeChannel.getSeekSeconds();
+			resumeFileVersion = activeChannel.getFileVersion();
 		}
 
 		double duration = immediate ? 0.2 : config.fadeOutDurationSeconds;
@@ -381,16 +450,21 @@ public class BattleStateMachine {
 		heavyChannel.fadeTo(0f, duration, true);
 		phase = Phase.IDLE;
 		battleActive = false;
+		battleSeekPoints = null;
 		lastHeartPending = false;
 		graceSecondsLeft = 0.0;
 		aggro.clear();
 	}
 
 	private boolean canResume() {
-		return config.battleResumeEnabled && resumeFile != null
-				&& (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
+		if (!config.battleResumeEnabled || resumeFile == null || config.seekMode != (resumeSeekSeconds != null)) {
+			return false;
+		}
+		return (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
 				&& (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
-				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile);
+				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile)
+				&& (resumeSeekSeconds == null || (resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile))
+						&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion)));
 	}
 
 	private void finishResumePoint() {
@@ -406,6 +480,8 @@ public class BattleStateMachine {
 		resumeFrame = -1L;
 		resumeStampNanos = 0L;
 		resumePhase = Phase.IDLE;
+		resumeSeekSeconds = null;
+		resumeFileVersion = null;
 	}
 
 	private void tickChannels(double dt) {
@@ -455,6 +531,7 @@ public class BattleStateMachine {
 		phase = Phase.IDLE;
 		playingPhase = Phase.IDLE;
 		battleActive = false;
+		battleSeekPoints = null;
 		graceSecondsLeft = 0.0;
 		battleHeldByMobsOrBoss = false;
 		playerCombatSecondsLeft = 0.0;
@@ -483,6 +560,7 @@ public class BattleStateMachine {
 	public void onConfigChanged() {
 		bosses.refreshExtraIds();
 		nextTrackAttemptTick = clientTick;
+		if (!battleActive) emptySeekNoticeShown = false;
 		// folder/song volumes from the Songs tab apply to whatever is already
 		// playing, so the tab feels live (gain is baked per audio chunk, so
 		// this takes effect within ~0.1s)

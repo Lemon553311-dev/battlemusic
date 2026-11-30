@@ -98,6 +98,7 @@ public class BattleMusicConfig {
 	public boolean lastHeartEnabled = false;
 
 	// ---- Per-folder / per-song music controls ----------------------------
+	public boolean seekMode = false;
 	public double regularFolderVolume = 1.0;
 	public double heavyFolderVolume = 1.0;
 	/** keyed by "<folder>/<filename>" */
@@ -108,6 +109,8 @@ public class BattleMusicConfig {
 		public double volume = 1.0;
 		/** seconds in where playback starts on a fresh start */
 		public double startSeconds = 0.0;
+		/** Seconds where the Heavy section starts in Seek Mode. Null excludes this song. */
+		public Double seekSeconds;
 		/** relative pick weight, 0 = never plays */
 		public double weight = 50.0;
 	}
@@ -194,6 +197,7 @@ public class BattleMusicConfig {
 			if (s == null) continue;
 			s.volume = clampD(s.volume, 0.0, 2.0);
 			s.startSeconds = clampD(s.startSeconds, 0.0, 100000.0);
+			if (s.seekSeconds != null && !Double.isFinite(s.seekSeconds)) s.seekSeconds = null;
 			s.weight = clampD(s.weight, 0.0, 100.0);
 		}
 	}

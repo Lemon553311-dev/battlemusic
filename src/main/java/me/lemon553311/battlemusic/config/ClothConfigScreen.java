@@ -7,6 +7,7 @@ import me.shedaniel.clothconfig2.api.ConfigBuilder;
 import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
+import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 
 import net.minecraft.client.gui.screens.Screen;
@@ -20,9 +21,13 @@ import net.minecraft.network.chat.TextComponent;
 *///?}
 import net.minecraft.ChatFormatting;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.nio.file.Path;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 
 /**
  * The Cloth Config settings screen, shared by all loaders. Only class-loaded
@@ -157,7 +162,8 @@ public final class ClothConfigScreen {
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("Regular -> Heavy crossfade (seconds)"), c.heavyCrossfadeSeconds)
 				.setDefaultValue(2.0).setMin(0.0).setMax(30.0)
-				.setTooltip(txt("How long the regular track and the heavy track overlap when a battle escalates to heavy. Both fade across this window for a smooth blend. 0 = instant switch (no crossfade)."))
+				.setTooltip(txt("Heavy Playlist only. How long the regular and heavy tracks overlap "
+						+ "when a battle escalates. 0 = instant switch."))
 				.setSaveConsumer(v -> c.heavyCrossfadeSeconds = v)
 				.build());
 
@@ -198,7 +204,9 @@ public final class ClothConfigScreen {
 						default: return txt("Heavy Battle pool");
 					}
 				})
-				.setTooltip(txt("Which folder of tracks plays when the PvP trigger STARTS a battle. Heavy = Heavy Battle folder (default, most intense). Regular = Regular Battle folder (calmer). Both = randomly from either folder. Bosses still always escalate to heavy; low HP does not escalate a PvP-pool battle (a duel keeps you at low HP constantly)."))
+				.setTooltip(txt("Chooses the folder for a PvP start in Heavy Playlist mode. In Seek Mode, "
+						+ "Heavy starts at the seek point. Regular and Both start in the Regular section. "
+						+ "Bosses and swarms can still force Heavy. Low HP alone does not escalate a Regular or Both PvP start."))
 				.setSaveConsumer(v -> c.playerCombatMusicPool = v)
 				.build());
 
@@ -312,6 +320,12 @@ public final class ClothConfigScreen {
 
 	private static void buildSongsCategory(ConfigBuilder builder, ConfigEntryBuilder eb, BattleMusicConfig c) {
 		ConfigCategory songs = builder.getOrCreateCategory(txt("Songs"));
+		songs.addEntry(eb.startBooleanToggle(txt("Seek Mode"), c.seekMode)
+				.setDefaultValue(false)
+				.setTooltip(txt("Pick one configured track from either folder. Regular loops before the seek "
+						+ "point, and Heavy loops from that point to the end. Changes apply on the next battle."))
+				.setSaveConsumer(v -> c.seekMode = v)
+				.build());
 		MusicLibrary lib = BattleMusicClient.library();
 		if (lib == null) {
 			songs.addEntry(eb.startTextDescription(
@@ -325,8 +339,8 @@ public final class ClothConfigScreen {
 
 		songs.addEntry(eb.startTextDescription(txt(
 				"Per-song and per-folder controls for every track. Volumes are %, "
-				+ "100% = unchanged. Frequency sets how often a track is picked relative to the others in "
-				+ "its folder. Click Save to apply.")
+				+ "100% = unchanged. Frequency sets how often a track is picked. Seek Mode uses a "
+				+ "shared pool of songs with a Heavy starts at timestamp. Click Save to apply.")
 				.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
 				.build());
 
@@ -412,8 +426,18 @@ public final class ClothConfigScreen {
 			// Start at (seconds).
 			kids.add(eb.startDoubleField(txt("Start at (seconds)"), savedStartSec)
 					.setDefaultValue(0.0).setMin(0.0).setMax(100000.0)
-					.setTooltip(txt("Seconds into the track where playback begins on a fresh start. 0 = from the beginning. (A battle resume still continues where it left off.)"))
+					.setTooltip(txt("Heavy Playlist only. Seconds into the track where fresh playback starts. "
+							+ "0 = from the beginning."))
 					.setSaveConsumer(v -> setting(c, key).startSeconds = v)
+					.build());
+
+			Double savedSeek = lib.seekSecondsFor(path);
+			kids.add(eb.startStrField(txt("Heavy starts at (seconds)"), savedSeek == null ? "" : savedSeek.toString())
+					.setDefaultValue("")
+					.setTooltip(txt("Seek Mode split point in seconds, for example 42.5. Clear this field "
+							+ "to exclude the song. Changes apply on the next battle."))
+					.setErrorSupplier(validateSeekPoint(path))
+					.setSaveConsumer(v -> setting(c, key).seekSeconds = parseSeekPoint(v))
 					.build());
 
 			// Frequency / pick weight, with a live normalized % readout.
@@ -426,13 +450,47 @@ public final class ClothConfigScreen {
 						double pct = denom > 0 ? (v * 100.0 / denom) : 0.0;
 						return txt(String.format("\u2248%.0f%% of this folder", pct));
 					})
-					.setTooltip(txt("How often this track is picked relative to the others in its folder. Raising it lowers everyone else's share; 0 = never plays. The % is approximate until you Save."))
+					.setTooltip(txt("Relative selection weight. Seek Mode compares eligible songs across both "
+							+ "folders. The percentage shown here is for this folder. 0 = never plays."))
 					.setSaveConsumer(v -> setting(c, key).weight = v)
 					.build());
 
 			songs.addEntry(eb.startSubCategory(txt("\u266A " + fileName), kids)
 					.setExpanded(false)
 					.build());
+		}
+	}
+
+	private static Function<String, Optional<Component>> validateSeekPoint(Path path) {
+		return new Function<String, Optional<Component>>() {
+			private CompletableFuture<MusicChannel.TrackFormat> inspection;
+
+			@Override
+			public Optional<Component> apply(String text) {
+				if (text.trim().isEmpty()) return Optional.empty();
+				Double seconds = parseSeekPoint(text);
+				if (seconds == null || seconds <= 0.0) {
+					return Optional.of(txt("Enter a positive number of seconds or leave the field blank."));
+				}
+				if (inspection == null) inspection = MusicChannel.inspectTrack(path);
+				if (!inspection.isDone()) return Optional.of(txt("Checking the song duration."));
+				MusicChannel.TrackFormat format = inspection.getNow(null);
+				if (format == null) return Optional.of(txt("Could not read this Ogg Vorbis track."));
+				if (!format.supportsSeek(seconds)) {
+					return Optional.of(txt(String.format(Locale.ROOT,
+							"Choose a point inside this %.3f-second track.", format.durationSeconds())));
+				}
+				return Optional.empty();
+			}
+		};
+	}
+
+	private static Double parseSeekPoint(String text) {
+		try {
+			double seconds = Double.parseDouble(text.trim());
+			return Double.isFinite(seconds) ? seconds : null;
+		} catch (NumberFormatException e) {
+			return null;
 		}
 	}
 

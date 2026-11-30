@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,6 +35,7 @@ public class MusicLibrary {
 	private Path lastRegular;
 	private Path lastHeavy;
 	private Path lastBoth;
+	private Path lastSeek;
 
 	// cached folder mtimes so rescanIfChanged() is cheap
 	private long lastRegularMtime = 0L;
@@ -68,6 +70,10 @@ public class MusicLibrary {
 		return second != null && first.size() == second.size()
 				&& first.lastModifiedTime().equals(second.lastModifiedTime())
 				&& Objects.equals(first.fileKey(), second.fileKey());
+	}
+
+	public static boolean isSameFileVersion(Path path, BasicFileAttributes version) {
+		return version != null && sameVersion(version, fileVersion(path));
 	}
 
 	private static List<Path> playable(List<Path> list) {
@@ -213,6 +219,11 @@ public class MusicLibrary {
 		return (s != null) ? Math.max(0.0, s.startSeconds) : 0.0;
 	}
 
+	public Double seekSecondsFor(Path p) {
+		BattleMusicConfig.SongSetting setting = settingFor(p);
+		return setting == null ? null : setting.seekSeconds;
+	}
+
 	// folder volume * per-song volume
 	public float effectiveVolumeFor(Path p) {
 		BattleMusicConfig cfg = BattleMusicClient.config();
@@ -289,6 +300,28 @@ public class MusicLibrary {
 		lastBoth = pickWeighted(union, lastBoth, null);
 		BattleMusicClient.debug("Picked track (PvP both-pool): {}", lastBoth == null ? "<none>" : lastBoth.getFileName());
 		return lastBoth;
+	}
+
+	/** Freeze configured timestamps for the encounter. The decoder checks the file and bounds. */
+	public synchronized Map<Path, Double> seekPoints() {
+		Map<Path, Double> points = new LinkedHashMap<>();
+		for (Path track : regular) addSeekPoint(points, track);
+		for (Path track : heavy) addSeekPoint(points, track);
+		return points;
+	}
+
+	private void addSeekPoint(Map<Path, Double> points, Path track) {
+		Double seconds = seekSecondsFor(track);
+		if (seconds != null && isPlayable(track) && weightOf(track) > 0.0) points.put(track, seconds);
+	}
+
+	public synchronized Path pickSeek(Map<Path, Double> points) {
+		List<Path> candidates = new ArrayList<>(points.size());
+		for (Path track : points.keySet()) {
+			if (isPlayable(track)) candidates.add(track);
+		}
+		lastSeek = pickWeighted(candidates, lastSeek, null);
+		return lastSeek;
 	}
 
 	// Folder timestamps catch additions/removals. Check rejected files

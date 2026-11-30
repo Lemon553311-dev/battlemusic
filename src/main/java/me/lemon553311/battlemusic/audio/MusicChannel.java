@@ -16,6 +16,9 @@ import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 import static org.lwjgl.stb.STBVorbis.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
@@ -28,6 +31,11 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class MusicChannel {
 	private static final int SAMPLES_PER_CHUNK = 4096; // per channel
+	private static final Executor TRACK_INSPECTION = Executors.newSingleThreadExecutor(task -> {
+		Thread thread = new Thread(task, "battlemusic-track-inspection");
+		thread.setDaemon(true);
+		return thread;
+	});
 
 	private final AudioEngine engine;
 	private final String name;
@@ -50,27 +58,104 @@ public class MusicChannel {
 	private static final class Playback {
 		final Path path;
 		final boolean loop;
+		final Double seekSeconds;
+		final boolean startHeavy;
 		Thread thread;
 		SourceDataLine line;
+		BasicFileAttributes fileVersion;
 		long startFrame;
 		long firstLineFrame;
 		long length;
+		long sectionStart;
+		long sectionEnd;
+		long splitFrame;
 		long stoppedFrame = -1L;
 		boolean activated;
+		volatile boolean heavyRequested;
 		volatile boolean ready;
 		volatile boolean finished;
 		volatile boolean completed;
+		volatile boolean invalidSeekPoint;
 
-		Playback(Path path, boolean loop) {
+		Playback(Path path, boolean loop, Double seekSeconds, boolean startHeavy) {
 			this.path = path;
 			this.loop = loop;
+			this.seekSeconds = seekSeconds;
+			this.startHeavy = startHeavy;
 		}
 
 		long frame() {
 			if (line == null) return stoppedFrame;
 			if (!ready || completed) return -1L;
+			if (heavyRequested) return splitFrame;
 			long position = startFrame + Math.max(0L, line.getLongFramePosition() - firstLineFrame);
-			return loop ? position % length : Math.min(position, length - 1);
+			return loop ? sectionStart + (position - sectionStart) % (sectionEnd - sectionStart)
+					: Math.min(position, sectionEnd - 1);
+		}
+	}
+
+	public static final class TrackFormat {
+		private final int channels;
+		private final int sampleRate;
+		private final long length;
+
+		TrackFormat(int channels, int sampleRate, long length) {
+			this.channels = channels;
+			this.sampleRate = sampleRate;
+			this.length = length;
+		}
+
+		private boolean isPlayable() {
+			return channels >= 1 && channels <= 2 && sampleRate > 0 && length > 0;
+		}
+
+		public boolean supportsSeek(double seconds) {
+			long frame = (long) (seconds * sampleRate);
+			return Double.isFinite(seconds) && frame > 0 && frame < length;
+		}
+
+		public double durationSeconds() {
+			return (double) length / sampleRate;
+		}
+	}
+
+	/** Inspect a song for the Songs screen without opening an output line or blocking the UI. */
+	public static CompletableFuture<TrackFormat> inspectTrack(Path path) {
+		return CompletableFuture.supplyAsync(() -> {
+			ByteBuffer encoded = null;
+			long decoder = NULL;
+			try (MemoryStack stack = MemoryStack.stackPush()) {
+				encoded = copyToNative(Files.readAllBytes(path));
+				decoder = stb_vorbis_open_memory(encoded, stack.mallocInt(1), null);
+				if (decoder != NULL) {
+					TrackFormat format = readTrackFormat(decoder);
+					if (format.isPlayable()) return format;
+				}
+			} catch (Exception | LinkageError e) {
+				BattleMusicClient.debug("Could not inspect song {}: {}", path, e.toString());
+			} finally {
+				if (decoder != NULL) stb_vorbis_close(decoder);
+				if (encoded != null) MemoryUtil.memFree(encoded);
+			}
+			return null;
+		}, TRACK_INSPECTION);
+	}
+
+	private static ByteBuffer copyToNative(byte[] fileBytes) {
+		ByteBuffer encoded = MemoryUtil.memAlloc(fileBytes.length);
+		encoded.put(fileBytes);
+		encoded.flip();
+		return encoded;
+	}
+
+	private static TrackFormat readTrackFormat(long decoder) {
+		STBVorbisInfo info = STBVorbisInfo.malloc();
+		try {
+			stb_vorbis_get_info(decoder, info);
+			return new TrackFormat(info.channels(), info.sample_rate(),
+					Integer.toUnsignedLong(stb_vorbis_stream_length_in_samples(decoder)));
+		} finally {
+			info.free();
 		}
 	}
 
@@ -80,16 +165,35 @@ public class MusicChannel {
 	}
 
 	// A nonnegative resume frame takes precedence over the configured start time.
-	public synchronized boolean start(Path path, boolean loop, long startFrame, double startSeconds) {
-		if (!engine.isReady() || !MusicLibrary.isPlayable(path) || !Files.isReadable(path)) return false;
+	public boolean start(Path path, boolean loop, long startFrame, double startSeconds) {
+		return startPlayback(new Playback(path, loop, null, false), startFrame, startSeconds);
+	}
+
+	public boolean startSeek(Path path, double seekSeconds, boolean heavy, long startFrame) {
+		return startPlayback(new Playback(path, true, seekSeconds, heavy), startFrame, 0.0);
+	}
+
+	private synchronized boolean startPlayback(Playback next, long startFrame, double startSeconds) {
+		if (!engine.isReady() || !MusicLibrary.isPlayable(next.path) || !Files.isReadable(next.path)) return false;
 
 		hardStop();
 		stoppedFrame = -1L;
-		Playback next = new Playback(path, loop);
 		next.thread = new Thread(() -> streamLoop(next, startFrame, startSeconds), "battlemusic-" + name);
 		next.thread.setDaemon(true);
 		playback = next;
 		next.thread.start();
+		return true;
+	}
+
+	public synchronized boolean jumpToHeavy() {
+		Playback current = playback;
+		if (current == null || !current.ready || current.seekSeconds == null) return false;
+		if (current.sectionStart != current.splitFrame && !current.heavyRequested) {
+			current.heavyRequested = true;
+			// Wake any blocked write. The worker discards queued Regular samples
+			// and restarts the line only after seeking the decoder.
+			current.line.stop();
+		}
 		return true;
 	}
 
@@ -121,7 +225,7 @@ public class MusicChannel {
 		pauseGeneration++;
 		if (playback != null && playback.line != null) {
 			if (paused) playback.line.stop();
-			else playback.line.start();
+			else if (!playback.heavyRequested) playback.line.start();
 		}
 		notifyAll();
 	}
@@ -164,6 +268,21 @@ public class MusicChannel {
 	public Path getLoaded() {
 		Playback current = playback;
 		return current == null ? null : current.path;
+	}
+
+	public Double getSeekSeconds() {
+		Playback current = playback;
+		return current == null ? null : current.seekSeconds;
+	}
+
+	public BasicFileAttributes getFileVersion() {
+		Playback current = playback;
+		return current != null && current.ready ? current.fileVersion : null;
+	}
+
+	public boolean hasInvalidSeekPoint() {
+		Playback current = playback;
+		return current != null && current.invalidSeekPoint;
 	}
 
 	public synchronized long getPlaybackFrame() {
@@ -210,14 +329,35 @@ public class MusicChannel {
 		return playback == current;
 	}
 
-	private synchronized boolean attachLine(Playback current, SourceDataLine line, long seekFrame, long length) {
+	private synchronized boolean attachLine(Playback current, SourceDataLine line, long seekFrame) {
 		if (playback != current) return false;
 		current.startFrame = seekFrame;
 		current.firstLineFrame = line.getLongFramePosition();
-		current.length = length;
 		current.line = line;
 		if (!paused) line.start();
 		return true;
+	}
+
+	private synchronized boolean applyHeavyJump(Playback current, SourceDataLine line) {
+		if (playback != current) return false;
+		line.flush();
+		current.sectionStart = current.splitFrame;
+		current.sectionEnd = current.length;
+		current.startFrame = current.splitFrame;
+		current.firstLineFrame = line.getLongFramePosition();
+		current.heavyRequested = false;
+		if (!paused) line.start();
+		return true;
+	}
+
+	private static boolean seek(long decoder, long frame) {
+		return frame == 0L ? stb_vorbis_seek_start(decoder) : stb_vorbis_seek(decoder, (int) frame);
+	}
+
+	private static int decode(long decoder, int channels, ShortBuffer pcm, long remainingFrames) {
+		pcm.clear();
+		pcm.limit((int) Math.min(remainingFrames, pcm.capacity() / channels) * channels);
+		return pcm.hasRemaining() ? stb_vorbis_get_samples_short_interleaved(decoder, channels, pcm) : 0;
 	}
 
 	private void streamLoop(Playback current, long startFrame, double startSeconds) {
@@ -232,9 +372,7 @@ public class MusicChannel {
 			BasicFileAttributes fileVersion = Files.readAttributes(path, BasicFileAttributes.class);
 			byte[] fileBytes = Files.readAllBytes(path);
 			if (!awaitPlayback(current, false)) return;
-			encoded = MemoryUtil.memAlloc(fileBytes.length);
-			encoded.put(fileBytes);
-			encoded.flip();
+			encoded = copyToNative(fileBytes);
 			IntBuffer error = stack.mallocInt(1);
 			decoder = stb_vorbis_open_memory(encoded, error, null);
 			if (decoder == NULL) {
@@ -242,30 +380,41 @@ public class MusicChannel {
 				return;
 			}
 
-			int channels;
-			int sampleRate;
-			STBVorbisInfo info = STBVorbisInfo.malloc();
-			try {
-				stb_vorbis_get_info(decoder, info);
-				channels = info.channels();
-				sampleRate = info.sample_rate();
-			} finally {
-				info.free();
-			}
-			long length = Integer.toUnsignedLong(stb_vorbis_stream_length_in_samples(decoder));
-			if (channels < 1 || channels > 2 || length == 0) {
+			TrackFormat track = readTrackFormat(decoder);
+			if (!track.isPlayable()) {
 				BattleMusicClient.LOGGER.warn("[{}] unsupported or empty Vorbis track: {}", name, path);
 				MusicLibrary.markUnplayable(path, fileVersion);
 				return;
 			}
 
-			long seekFrame = startFrame >= 0L ? startFrame : (long) (startSeconds * sampleRate);
-			if (seekFrame >= length || (seekFrame > 0L && !stb_vorbis_seek(decoder, (int) seekFrame))) {
-				seekFrame = 0L;
-				stb_vorbis_seek_start(decoder);
+			int channels = track.channels;
+			int sampleRate = track.sampleRate;
+			current.fileVersion = fileVersion;
+			current.length = track.length;
+			current.sectionEnd = track.length;
+			if (current.seekSeconds != null) {
+				if (!track.supportsSeek(current.seekSeconds)) {
+					current.invalidSeekPoint = true;
+					return;
+				}
+				current.splitFrame = (long) (current.seekSeconds * sampleRate);
+				if (current.startHeavy) current.sectionStart = current.splitFrame;
+				else current.sectionEnd = current.splitFrame;
 			}
+
+			long cursor = startFrame >= 0L ? startFrame : (long) (startSeconds * sampleRate);
+			if (cursor < current.sectionStart || cursor >= current.sectionEnd) cursor = current.sectionStart;
+			if (cursor > 0L && !seek(decoder, cursor)) {
+				cursor = current.sectionStart;
+				if (!seek(decoder, cursor)) {
+					warnUnplayable(path, fileBytes, fileVersion);
+					return;
+				}
+			}
+
 			pcm = MemoryUtil.memAllocShort(SAMPLES_PER_CHUNK * channels);
-			int frames = stb_vorbis_get_samples_short_interleaved(decoder, channels, pcm);
+			int frames = decode(decoder, channels, pcm,
+					current.seekSeconds == null ? SAMPLES_PER_CHUNK : current.sectionEnd - cursor);
 			if (frames <= 0) {
 				warnUnplayable(path, fileBytes, fileVersion);
 				return;
@@ -275,13 +424,27 @@ public class MusicChannel {
 			AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false);
 			line = (SourceDataLine) AudioSystem.getLine(new DataLine.Info(SourceDataLine.class, format));
 			line.open(format, SAMPLES_PER_CHUNK * channels * 2 * 2);
-			if (!attachLine(current, line, seekFrame, length)) return;
+			if (!attachLine(current, line, cursor)) return;
 			BattleMusicClient.debug("[{}] ready: {} ({} Hz, frame {}, loop={})", name, path.getFileName(),
-					sampleRate, seekFrame, current.loop);
+					sampleRate, cursor, current.loop);
 			current.ready = true;
 
 			byte[] bytes = new byte[SAMPLES_PER_CHUNK * channels * 2];
 			while (awaitPlayback(current, true)) {
+				if (current.heavyRequested) {
+					cursor = current.splitFrame;
+					if (!seek(decoder, cursor)) {
+						warnUnplayable(path, fileBytes, fileVersion);
+						return;
+					}
+					frames = decode(decoder, channels, pcm, current.length - cursor);
+					if (frames <= 0) {
+						warnUnplayable(path, fileBytes, fileVersion);
+						return;
+					}
+					if (!applyHeavyJump(current, line)) return;
+					continue;
+				}
 				int count = frames * channels;
 				float gain = currentGain * outputVolume * trackGain;
 				for (int i = 0; i < count; i++) {
@@ -291,14 +454,20 @@ public class MusicChannel {
 					bytes[i * 2 + 1] = (byte) (sample >> 8);
 				}
 				int written = 0;
-				while (written < count * 2 && awaitPlayback(current, true)) {
+				while (written < count * 2 && awaitPlayback(current, true) && !current.heavyRequested) {
 					written += line.write(bytes, written, count * 2 - written);
 				}
 				if (!awaitPlayback(current, true)) return;
+				if (current.heavyRequested) continue;
 
-				pcm.clear();
-				frames = stb_vorbis_get_samples_short_interleaved(decoder, channels, pcm);
+				cursor += frames;
+				frames = decode(decoder, channels, pcm,
+						current.seekSeconds == null ? SAMPLES_PER_CHUNK : current.sectionEnd - cursor);
 				if (frames > 0) continue;
+				if (current.seekSeconds != null && cursor < current.sectionEnd) {
+					warnUnplayable(path, fileBytes, fileVersion);
+					return;
+				}
 				if (!current.loop) {
 					// Preserve the queued tail, including when interrupted by a pause.
 					while (awaitPlayback(current, true)) {
@@ -315,9 +484,8 @@ public class MusicChannel {
 					return;
 				}
 
-				stb_vorbis_seek_start(decoder);
-				pcm.clear();
-				frames = stb_vorbis_get_samples_short_interleaved(decoder, channels, pcm);
+				cursor = current.sectionStart;
+				frames = seek(decoder, cursor) ? decode(decoder, channels, pcm, current.sectionEnd - cursor) : 0;
 				if (frames <= 0) {
 					warnUnplayable(path, fileBytes, fileVersion);
 					return;
