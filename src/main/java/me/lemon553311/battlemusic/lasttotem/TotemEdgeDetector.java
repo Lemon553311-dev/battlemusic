@@ -36,48 +36,35 @@ public final class TotemEdgeDetector {
 	 */
 	public boolean update(int hurtTime, int count) {
 		tick++;
-		boolean fire = false;
-
-		// rising edge on hurtTime = a damage instance landed (same signal the
-		// PvP tracker uses; survives absorption/regen that hides health loss)
-		if (hurtTime > lastHurtTime) {
-			lastDamageTick = tick;
-			// a drop seen just before this damage was its pop after all
-			if (pendingDropTick >= 0 && tick - pendingDropTick <= DAMAGE_AFTER_TICKS) {
-				pendingDropTick = -1;
-				fire = true;
-			}
-		}
+		boolean tookDamage = hurtTime > lastHurtTime;
 		lastHurtTime = hurtTime;
 
 		if (lastCount < 0) {
 			// first sample: baseline only
 			lastCount = count;
-			return fire;
+			return false;
 		}
-
-		// falling edge 2 -> 1. a totem use consumes exactly one totem, so any
-		// bigger single-tick drop (2+ totems moved into a chest, shulker, etc.)
-		// is an inventory rearrangement, not a totem being spent. and even an
-		// exact 2 -> 1 is only a pop if damage landed just before it.
-		if (lastCount == 2 && count == 1) {
-			if (tick - lastDamageTick <= DAMAGE_BEFORE_TICKS) {
-				pendingDropTick = -1;
-				fire = true;
-			} else {
-				pendingDropTick = tick;
-			}
-		} else if (pendingDropTick >= 0 && (count != 1 || tick - pendingDropTick > DAMAGE_AFTER_TICKS)) {
-			// count moved on (picked a totem back up) or no damage showed up:
-			// it really was an inventory rearrangement
+		if (count != 1 || (pendingDropTick >= 0 && tick - pendingDropTick > DAMAGE_AFTER_TICKS)) {
 			pendingDropTick = -1;
 		}
+		if (tookDamage) lastDamageTick = tick;
+
+		boolean droppedToOne = lastCount == 2 && count == 1;
 		lastCount = count;
-		return fire;
+		if ((droppedToOne && tick - lastDamageTick <= DAMAGE_BEFORE_TICKS)
+				|| (pendingDropTick >= 0 && tookDamage)) {
+			pendingDropTick = -1;
+			return true;
+		}
+		if (droppedToOne) pendingDropTick = tick;
+		return false;
 	}
 
 	/** Forget everything (feature disabled, player left, world unloaded). */
 	public void reset() {
+		tick = 0L;
+		lastHurtTime = 0;
+		lastDamageTick = Long.MIN_VALUE / 2;
 		lastCount = -1;
 		pendingDropTick = -1;
 	}

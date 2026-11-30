@@ -123,7 +123,7 @@ public class BattleMusicConfig {
 		Path p = path();
 
 		try {
-			if (Files.exists(p)) {
+			if (!Files.notExists(p)) {
 				String json = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
 				BattleMusicConfig cfg = GSON.fromJson(json, BattleMusicConfig.class);
 
@@ -131,10 +131,13 @@ public class BattleMusicConfig {
 					cfg.clamp();
 					return cfg;
 				}
+				BattleMusicClient.LOGGER.warn("Config at {} is empty; using defaults for this session", p);
+				return new BattleMusicConfig();
 			}
 
 		} catch (Exception e) {
-			BattleMusicClient.LOGGER.warn("Failed to read config, using defaults", e);
+			BattleMusicClient.LOGGER.warn("Failed to read config at {}; using defaults for this session", p, e);
+			return new BattleMusicConfig();
 		}
 
 		BattleMusicConfig cfg = new BattleMusicConfig();

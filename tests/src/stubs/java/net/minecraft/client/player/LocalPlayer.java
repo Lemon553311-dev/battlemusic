@@ -1,5 +1,6 @@
 package net.minecraft.client.player;
 
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 
@@ -10,6 +11,7 @@ public class LocalPlayer extends Player {
 	public float fallDistance = 0.0F;
 	private boolean onFire = false;
 	private boolean inLava = false;
+	private DamageSource lastDamageSource;
 	private AABB boundingBox = new AABB(-1.0D, -1.0D, -1.0D, 1.0D, 1.0D, 1.0D);
 
 	public float getHealth() {
@@ -38,5 +40,13 @@ public class LocalPlayer extends Player {
 
 	public AABB getBoundingBox() {
 		return boundingBox;
+	}
+
+	public DamageSource getLastDamageSource() {
+		return lastDamageSource;
+	}
+
+	public void setLastDamageSource(DamageSource source) {
+		lastDamageSource = source;
 	}
 }

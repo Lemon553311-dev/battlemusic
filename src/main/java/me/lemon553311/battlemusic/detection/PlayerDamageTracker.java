@@ -6,6 +6,9 @@ import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.util.Mth;
+//? if >=1.19.4 {
+import net.minecraft.world.damagesource.DamageSource;
+//?}
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -17,9 +20,8 @@ import java.util.Deque;
 
 /**
  * Estimates how much damage the local player recently received FROM another
- * player (PvP), using only client-visible data - the client never gets a
- * "hit by player X" event, so this infers it and tolerates the rare miss
- * rather than firing on noise.
+ * player (PvP). Use the server's damage source where available, with a
+ * nearby attack heuristic on older versions and for unsynced hits.
  */
 
 public class PlayerDamageTracker {
@@ -53,6 +55,11 @@ public class PlayerDamageTracker {
 	private long lastProjectileThreatTick = Long.MIN_VALUE / 2;
 	private int lastMeleeAttackerId = -1;
 	private int lastProjectileAttackerId = -1;
+	//? if >=1.19.4 {
+	private DamageSource lastDamageSource;
+	private DamageSource pendingDamageSource;
+	private long pendingDamageTick;
+	//?}
 
 	private double recentDamage = 0.0; // sum of window amounts, in HP
 	private boolean triggered = false; // recentDamage >= threshold
@@ -93,8 +100,20 @@ public class PlayerDamageTracker {
 		if (Float.isNaN(lastSelfHealth)) {
 			lastSelfHealth = cur;
 			lastHurtTime = hurt;
+			//? if >=1.19.4 {
+			lastDamageSource = player.getLastDamageSource();
+			//?}
 			return;
 		}
+
+		//? if >=1.19.4 {
+		DamageSource source = player.getLastDamageSource();
+		if (source != lastDamageSource) {
+			lastDamageSource = source;
+			pendingDamageSource = source;
+			pendingDamageTick = now;
+		}
+		//?}
 
 		// continuously watch for nearby melee swings / player projectiles so a hit
 		// observed a tick or two late can still be attributed
@@ -161,7 +180,8 @@ public class PlayerDamageTracker {
 				Entity owner = proj.getOwner();
 				if (owner instanceof Player) {
 					Player p = (Player) owner;
-					if (p.getId() != selfId && proj.distanceToSqr(self) <= projNearSq) {
+					if (p.getId() != selfId && proj.distanceToSqr(self) <= projNearSq
+							&& ProjectileThreat.isApproaching(proj, self)) {
 						lastProjectileThreatTick = now;
 						lastProjectileAttackerId = p.getId();
 					}
@@ -172,6 +192,15 @@ public class PlayerDamageTracker {
 
 	// decide whether this tick's hit can be pinned on a player
 	private boolean attributableToPlayer(LocalPlayer self, long now) {
+		//? if >=1.19.4 {
+		if (pendingDamageSource != null) {
+			Entity attacker = pendingDamageSource.getEntity();
+			pendingDamageSource = null;
+			if (now - pendingDamageTick <= LATENCY_TICKS) {
+				return attacker instanceof Player && attacker.getId() != self.getId();
+			}
+		}
+		//?}
 		final boolean meleeRecent = (now - lastMeleeThreatTick) <= LATENCY_TICKS;
 		final boolean projRecent = (now - lastProjectileThreatTick) <= LATENCY_TICKS;
 
@@ -225,6 +254,10 @@ public class PlayerDamageTracker {
 		lastProjectileThreatTick = Long.MIN_VALUE / 2;
 		lastMeleeAttackerId = -1;
 		lastProjectileAttackerId = -1;
+		//? if >=1.19.4 {
+		lastDamageSource = null;
+		pendingDamageSource = null;
+		//?}
 	}
 
 	private static final class DmgEvent {

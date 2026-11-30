@@ -202,6 +202,16 @@ class MusicLibraryTest {
 	}
 
 	@Test
+	void rescanIfChangedRetriesRejectedFileEditedInPlace() throws Exception {
+		Path track = writeTrack(MusicLibrary.REGULAR_DIR, "fixed.ogg");
+		library.rescan();
+		MusicLibrary.markUnplayable(track);
+		Files.write(track, new byte[]{1, 2, 3, 4});
+		assertTrue(library.rescanIfChanged());
+		assertEquals(track, library.pickRegular());
+	}
+
+	@Test
 	void listOgg_caseInsensitiveAndIgnoresOtherFiles() throws Exception {
 		writeTrack(MusicLibrary.REGULAR_DIR, "upper.OGG");
 		writeTrack(MusicLibrary.REGULAR_DIR, "song.mp3");

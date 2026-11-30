@@ -31,6 +31,10 @@ import java.nio.file.Path;
 public class BattleStateMachine {
 	private enum Phase { IDLE, REGULAR, HEAVY }
 
+	private static final long LIBRARY_RETRY_TICKS = 20L;
+	private static final long PLAYBACK_RETRY_TICKS = 40L;
+	private static final double DEATH_HOLD_MAX_SECONDS = 15.0;
+
 	private final BattleMusicConfig config;
 	private final AudioEngine engine;
 	private final MusicLibrary library;
@@ -41,34 +45,33 @@ public class BattleStateMachine {
 	private final MusicChannel regularChannel;
 	private final MusicChannel heavyChannel;
 
+	// The battle phase controls track selection. The active channel can
+	// keep playing while a replacement opens on the other channel.
 	private Phase phase = Phase.IDLE;
-	private boolean battleActive = false;
-	private boolean heavyLatched = false;
-	private double graceSecondsLeft = 0.0;
-	private boolean battleHeldByMobsOrBoss = false;
-	private double playerCombatSecondsLeft = 0.0;
-	private boolean playerCombatWasHot = false;
-	// keep music on death screen and no more after respawn
-	private boolean playerWasDead = false;
-	private static final double DEATH_HOLD_MAX_SECONDS = 15.0;
-	private double deathHoldSecondsLeft = 0.0;
-	// battle started from the pvp trigger with pool=BOTH: re-rolls in REGULAR phase keep
-	// picking from both folders.
-	private boolean regularUsesBothPool = false;
-	// track music for pvp n shit
-	private boolean pvpPoolBattle = false;
+	private Phase playingPhase = Phase.IDLE;
+	private MusicChannel activeChannel;
+	private MusicChannel pendingChannel;
+	private boolean continuingPlaylist;
+	private long nextTrackAttemptTick;
+	private boolean lastHeartPending;
 
-	// resume battle
-	private Path resumeRegularFile = null;
-	private long resumeRegularFrame = 0L;
-	private Path resumeHeavyFile = null;
-	private long resumeHeavyFrame = 0L;
-	private long resumeStampNanos = 0L;
-	// phase the battle was in when the resume point was taken. a battle that ended in
-	// HEAVY must CONTINUE as heavy when the resume condition is met; without this flag
-	// startBattle() re-evaluated heavy/regular from scratch and rolled a random regular
-	// track instead of continuing the faded-out heavy one.
-	private boolean resumeWasHeavy = false;
+	private ClientLevel lastWorld;
+	private LocalPlayer lastPlayer;
+	private boolean battleActive;
+	private double graceSecondsLeft;
+	private boolean battleHeldByMobsOrBoss;
+	private double playerCombatSecondsLeft;
+	private boolean playerCombatWasHot;
+	private boolean playerWasDead;
+	private double deathHoldSecondsLeft;
+	private boolean regularUsesBothPool;
+	private boolean pvpPoolBattle;
+
+	private MusicChannel resumeChannel;
+	private Path resumeFile;
+	private long resumeFrame = -1L;
+	private long resumeStampNanos;
+	private Phase resumePhase = Phase.IDLE;
 
 	private long lastTickNanos = 0L;
 	private double debugAccum = 0.0;
@@ -99,9 +102,16 @@ public class BattleStateMachine {
 
 		LocalPlayer player = client.player;
 		ClientLevel world = client.level;
+		if (lastPlayer != player || lastWorld != world) {
+			if (lastPlayer != null || lastWorld != null) clearCombat();
+			lastPlayer = player;
+			lastWorld = world;
+		}
 
+		boolean paused = config.enabled && player != null && world != null && client.isPaused();
+		regularChannel.setPaused(paused);
+		heavyChannel.setPaused(paused);
 		if (!config.enabled || player == null || world == null) {
-			// Animate fades down but do not evaluate detection.
 			if (battleActive) beginFadeOut(true);
 			playerCombatSecondsLeft = 0.0;
 			playerCombatWasHot = false;
@@ -109,20 +119,12 @@ public class BattleStateMachine {
 			tickChannels(dt);
 			return;
 		}
-
-		if (client.isPaused()) {
-			// singleplayer pause: HOLD the battle instead of ending it. fading here
-			// also wiped the pvp timers, so pausing mid-duel killed the music for good.
-			// freeze everything and pick it back up on unpause: fades must not
-			// advance either, so the channels are deliberately not ticked here.
-			suppressVanillaMusic(client);
-			return;
-		}
-
+		if (paused) return;
 
 		if (player.isDeadOrDying()) {
 			if (!playerWasDead) {
 				playerWasDead = true;
+				cancelPendingStart();
 				deathHoldSecondsLeft = DEATH_HOLD_MAX_SECONDS;
 			}
 			// handle fade out if player stay on death screen for some reason
@@ -133,18 +135,17 @@ public class BattleStateMachine {
 				}
 			}
 			tickChannels(dt);
+			suppressVanillaMusic(client);
 			return;
 		}
 		if (playerWasDead) {
-			//stop music kthx
-			playerWasDead = false;
-			stopForRespawn();
-			tickChannels(dt);
+			clearCombat();
 			return;
 		}
 
 		// Advance our own tick clock once per evaluated tick (see field doc).
 		clientTick++;
+		finishResumePoint();
 
 		aggro.update(player, world, clientTick);
 		int count = aggro.getAggroCount();
@@ -155,13 +156,13 @@ public class BattleStateMachine {
 		// long fight never cuts out; only player damage re-arms it (fall/lava after a
 		// duel must not keep pvp music alive with nobody around).
 		damage.update(player, world, clientTick);
-		boolean combatActivity = damage.receivedThisTick();
-		if (damage.isTriggered()) {
-			playerCombatSecondsLeft = config.playerCombatTimeoutSeconds; // arm on a qualifying burst
-		} else if (combatActivity && playerCombatSecondsLeft > 0.0) {
-			playerCombatSecondsLeft = config.playerCombatTimeoutSeconds; // any later hit keeps it hot
+		if (!config.playerDamageTriggerEnabled) {
+			playerCombatSecondsLeft = 0.0;
+		} else if (damage.receivedThisTick() && (damage.isTriggered() || playerCombatSecondsLeft > 0.0)) {
+			playerCombatSecondsLeft = config.playerCombatTimeoutSeconds;
+		} else {
+			playerCombatSecondsLeft = Math.max(0.0, playerCombatSecondsLeft - dt);
 		}
-		playerCombatSecondsLeft = Math.max(0.0, playerCombatSecondsLeft - dt);
 		boolean playerCombatHot = playerCombatSecondsLeft > 0.0;
 		if (playerCombatHot && !playerCombatWasHot) {
 			BattleMusicClient.debug("PVP TRIGGER: took {} HP from another player within {}s -> forcing HEAVY (combat timeout {}s)",
@@ -172,8 +173,11 @@ public class BattleStateMachine {
 
 		// inside the resume window the bar to re-start drops to resumeAggroMobCount
 		// ("adrenaline keeps going"); cold starts still need the full count
-		int mobThreshold = (!battleActive && inResumeWindow()) ? config.resumeAggroMobCount : config.aggroMobCount;
-		boolean qualifies = count >= mobThreshold || boss || playerCombatHot;
+		int mobThreshold = config.aggroMobCount;
+		if (!battleActive && config.resumeAggroMobCount <= count && count < mobThreshold && canResume()) {
+			mobThreshold = config.resumeAggroMobCount;
+		}
+		boolean qualifies = count >= mobThreshold || count >= config.heavyAggroMobCount || boss || playerCombatHot;
 
 		logStatusThrottled(dt, player, count, boss, qualifies, playerCombatHot);
 
@@ -190,14 +194,13 @@ public class BattleStateMachine {
 			boolean stillFighting = count > 0 || boss || playerCombatHot;
 			if (stillFighting) {
 				graceSecondsLeft = 0.0;
-				cancelFadeOutIfNeeded();
 				maybeUpgradeToHeavy(player, boss, playerCombatHot, count);
 				// what's actually holding the battle: mobs/boss can re-aggro so they get
 				// the grace window; a pvp-timer-only battle doesn't need it
 				battleHeldByMobsOrBoss = count > 0 || boss;
 			} else if (battleHeldByMobsOrBoss) {
 				// mobs/boss just emptied out: grace window before fading
-				if (graceSecondsLeft <= 0.0 && !isFadingOut()) {
+				if (graceSecondsLeft <= 0.0) {
 					graceSecondsLeft = config.fadeOutDelaySeconds;
 					BattleMusicClient.debug("No aggro left; starting {}s grace timer before fade-out", config.fadeOutDelaySeconds);
 				}
@@ -213,14 +216,9 @@ public class BattleStateMachine {
 			}
 		}
 
-		// a non-looping track ended mid-battle -> roll another one
-		refreshFinishedTracks();
-
-		// keep vanilla's music stopped while ours is audible, it would otherwise
-		// start a track on top of the battle music
-		suppressVanillaMusic(client);
-
+		if (battleActive) tickPlayback();
 		tickChannels(dt);
+		suppressVanillaMusic(client);
 	}
 
 	private void suppressVanillaMusic(Minecraft client) {
@@ -231,338 +229,189 @@ public class BattleStateMachine {
 	}
 
 	private void startBattle(LocalPlayer player, boolean boss, boolean playerCombatHot, int count) {
-		// mtime-gated rescan: only walks disk if a folder actually changed
 		library.rescanIfChanged();
 		battleActive = true;
-		heavyLatched = false;
-		regularUsesBothPool = false;
-		pvpPoolBattle = false;
 		graceSecondsLeft = 0.0;
-		// seed from THIS battle's trigger, or a stale true from an earlier mob fight
-		// makes a pvp-only battle take the mob-grace path when it goes cold
 		battleHeldByMobsOrBoss = count > 0 || boss;
+		nextTrackAttemptTick = clientTick;
+		continuingPlaylist = false;
 
 		boolean lowHp = player.getHealth() <= config.heavyHealthThreshold;
 		boolean manyMobs = count >= config.heavyAggroMobCount;
-		BattleMusicConfig.PvpMusicPool pool = (config.playerCombatMusicPool != null)
-				? config.playerCombatMusicPool : BattleMusicConfig.PvpMusicPool.HEAVY;
-		// who governs this battle's music:
-		//  - boss is always heavy
-		//  - pvp with pool REGULAR/BOTH governs the whole fight (pvp keeps you under
-		//    the low-hp threshold constantly, so low hp must not force heavy here)
-		//  - pure mob battles keep the normal rule: low hp -> heavy
-		boolean pvpPoolGoverned = playerCombatHot && pool != BattleMusicConfig.PvpMusicPool.HEAVY;
-		BattleMusicClient.debug("BATTLE START (boss={}, hp={}, lowHp={}, playerDamageTrigger={}, pvpPool={}, poolGoverned={})",
-				boss, player.getHealth(), lowHp, playerCombatHot, config.playerCombatMusicPool, pvpPoolGoverned);
+		BattleMusicConfig.PvpMusicPool pool = config.playerCombatMusicPool == null
+				? BattleMusicConfig.PvpMusicPool.HEAVY : config.playerCombatMusicPool;
+		pvpPoolBattle = playerCombatHot && !boss && !manyMobs && pool != BattleMusicConfig.PvpMusicPool.HEAVY;
+		regularUsesBothPool = pvpPoolBattle && pool == BattleMusicConfig.PvpMusicPool.BOTH;
+		lastHeartPending = lowHp && !boss && !manyMobs && !playerCombatHot;
+		boolean resumeHeavy = canResume() && resumePhase == Phase.HEAVY;
+		phase = (boss || manyMobs || (!pvpPoolBattle && (lowHp || playerCombatHot || resumeHeavy)))
+				? Phase.HEAVY : Phase.REGULAR;
 
-		if (boss) {
-			engageHeavy(true);
-		} else if (manyMobs) {
-			// a big swarm is always heavy
-			engageHeavy(true);
-		} else if (pvpPoolGoverned) {
-			pvpPoolBattle = true;
-			if (pool == BattleMusicConfig.PvpMusicPool.BOTH) {
-				regularUsesBothPool = true;
-				engageBoth(true);
-			} else {
-				engageRegular(true);
-			}
-		} else if (lowHp) {
-			engageHeavy(true);
-			// last-heart visual only when low hp alone made it heavy, never for pvp
-			if (!playerCombatHot) notifyHeavyFromLowHp();
-		} else if (playerCombatHot) {
-			engageHeavy(true);
-		} else if (resumeWasHeavy && canResume(resumeHeavyFile)) {
-			// previous battle ended in heavy and we're inside the resume window:
-			// continue that track instead of rolling a random regular one
-			BattleMusicClient.debug("BATTLE RESUME: previous battle ended in HEAVY; continuing the heavy track instead of picking a regular one");
-			engageHeavy(true);
-		} else {
-			engageRegular(true);
-		}
+		BattleMusicClient.debug("BATTLE START (phase={}, boss={}, hp={}, pvp={}, mobs={})",
+				phase, boss, player.getHealth(), playerCombatHot, count);
 	}
 
 	private void maybeUpgradeToHeavy(LocalPlayer player, boolean boss, boolean playerCombatHot, int count) {
-		if (heavyLatched) return;
-		boolean lowHp = player.getHealth() <= config.heavyHealthThreshold;
+		if (phase == Phase.HEAVY) return;
+		boolean lowHp = player.getHealth() <= config.heavyHealthThreshold && !pvpPoolBattle;
 		boolean manyMobs = count >= config.heavyAggroMobCount;
-		// in a pvp-pool battle low hp must not escalate (pvp keeps you under the
-		// threshold constantly); only a boss escalates those
-		boolean lowHpForcesHeavy = lowHp && !pvpPoolBattle;
-		// mid-battle pvp only escalates when the pool is HEAVY
-		boolean pvpForcesHeavy = playerCombatHot
-				&& config.playerCombatMusicPool == BattleMusicConfig.PvpMusicPool.HEAVY;
-		if (boss || lowHpForcesHeavy || pvpForcesHeavy || manyMobs) {
-			BattleMusicClient.debug("Upgrading to HEAVY (boss={}, lowHp={} hp={}<={}, pvpPoolBattle={}, playerDamageTrigger={}, pvpPool={})",
-					boss, lowHp, player.getHealth(), config.heavyHealthThreshold,
-					pvpPoolBattle, playerCombatHot, config.playerCombatMusicPool);
-			engageHeavy(false);
-			// last-heart visual only when low hp is the sole reason
-			if (lowHpForcesHeavy && !boss && !manyMobs && !playerCombatHot) {
-				notifyHeavyFromLowHp();
-			}
+		boolean pvpHeavy = playerCombatHot && config.playerCombatMusicPool == BattleMusicConfig.PvpMusicPool.HEAVY;
+		if (boss || manyMobs || lowHp || pvpHeavy) {
+			phase = Phase.HEAVY;
+			lastHeartPending = lowHp && !boss && !manyMobs && !playerCombatHot;
+			nextTrackAttemptTick = clientTick;
+			continuingPlaylist = false;
+			cancelPendingStart();
 		}
 	}
 
-	// fire the "Last Heart Standing" visual (no-op unless enabled)
-	private void notifyHeavyFromLowHp() {
-		LastHeartFeature f = BattleMusicClient.lastHeart();
-		if (f != null) f.onHeavyFromLowHp();
-	}
-
-	private void engageRegular(boolean allowResume) {
-		// playable counts, not raw folder counts: a folder whose tracks all
-		// failed to decode falls back like an empty one. (weight-0 tracks are
-		// filtered later by the picker, which yields null; the null track below
-		// is handled by staying silent, per "0 = never plays".)
-		if (library.playableRegularCount() == 0) {
-			// no regular tracks: fall back to heavy so there's still music
-			if (library.playableHeavyCount() > 0) {
-				BattleMusicClient.debug("engageRegular: no regular tracks; falling back to the heavy folder");
-				engageHeavy(allowResume);
-			} else {
-				BattleMusicClient.debug("engageRegular: no tracks at all, staying silent");
+	private void tickPlayback() {
+		if (pendingChannel != null) {
+			if (pendingChannel.isReady()) {
+				MusicChannel next = pendingChannel;
+				pendingChannel = null;
+				activateTrack(next);
+				return;
 			}
-			return;
+			if (!pendingChannel.isFinished()) return;
+			// A bad decode was already excluded by the library. Device and I/O
+			// errors may recover, so retry them after a short cooldown.
+			delayAfterFailure(pendingChannel.getLoaded());
+			cancelPendingStart();
 		}
-		Phase prevPhase = phase;
-		phase = Phase.REGULAR;
+
+		if (activeChannel != null && activeChannel.isFinished()) {
+			continuingPlaylist = activeChannel.completedNaturally() && playingPhase == phase;
+			if (!continuingPlaylist && playingPhase == phase && activeChannel.getLoaded() != null) {
+				delayAfterFailure(activeChannel.getLoaded());
+			}
+			activeChannel = null;
+		}
+		if (activeChannel != null && playingPhase == phase && activeChannel.getTargetGain() > 0f) return;
+		if (clientTick < nextTrackAttemptTick) return;
+
+		library.rescanIfChanged();
+		boolean resume = resumePhase == phase && canResume();
+		Path current = activeChannel == null ? null : activeChannel.getLoaded();
+		int regular = library.eligibleRegularCount();
+		int heavy = library.eligibleHeavyCount();
+		boolean both = phase == Phase.REGULAR && regularUsesBothPool;
+		boolean heavyPool = phase == Phase.HEAVY ? heavy > 0 : regular == 0 && heavy > 0;
+		int eligible = both ? regular + heavy : (heavyPool ? heavy : regular);
+
 		Path track;
-		long startFrame = 0L;
-		if (allowResume && canResume(resumeRegularFile)) {
-			track = resumeRegularFile;
-			startFrame = resumeRegularFrame;
-			BattleMusicClient.debug("engageRegular: RESUMING {} at frame {} (within {}s)",
-					track.getFileName(), startFrame, config.resumeWithinSeconds);
-		} else {
-			track = library.pickRegular();
-			BattleMusicClient.debug("engageRegular: phase=REGULAR, track={}", track == null ? "<none>" : track.getFileName());
-		}
-		// consume the resume token so a re-roll can't reuse it
-		resumeRegularFile = null;
-		// loop only with a single pickable track; otherwise play through and let
-		// refreshFinishedTracks() roll the next one
-		boolean loop = library.eligibleRegularCount() <= 1;
-		double startSec = (startFrame > 0L) ? 0.0 : library.startSecondsFor(track);
-		regularChannel.setTrackGain(library.effectiveVolumeFor(track));
-		if (track != null && regularChannel.start(track, loop, startFrame, startSec)) {
-			regularChannel.fadeTo(1f, config.fadeInDurationSeconds, false);
-			heavyChannel.fadeTo(0f, 0.25, true);
-		} else {
-			BattleMusicClient.debug("engageRegular: start failed, keeping current audio");
-			// nothing started: revert the phase so the machine keeps managing whatever
-			// IS playing (a phase on a silent channel starves refreshFinishedTracks)
-			phase = prevPhase;
-		}
-	}
-
-	private void engageHeavy(boolean allowResume) {
-		Phase prevPhase = phase;
-		boolean prevLatched = heavyLatched;
-		heavyLatched = true;
-		phase = Phase.HEAVY;
-		Path track;
-		long startFrame = 0L;
-		if (allowResume && canResume(resumeHeavyFile)) {
-			track = resumeHeavyFile;
-			startFrame = resumeHeavyFrame;
-			BattleMusicClient.debug("engageHeavy: RESUMING {} at frame {} (within {}s)",
-					track.getFileName(), startFrame, config.resumeWithinSeconds);
-		} else {
-			// heavy uses its own folder, falls back to regular if it has
-			// nothing playable (empty or all undecodable). a null pick (all
-			// weight 0) stays silent below, per "0 = never plays".
-			track = library.playableHeavyCount() > 0 ? library.pickHeavy()
-					: (library.playableRegularCount() > 0 ? library.pickRegular() : null);
-			// with the "both" pool the regular channel may already be playing this exact
-			// file; crossfading it onto heavy would play it twice
-			Path nowPlaying = regularChannel.getLoaded();
-			if (track != null && track.equals(nowPlaying) && library.eligibleHeavyCount() > 1) {
-				for (int i = 0; i < 6 && track != null && track.equals(nowPlaying); i++) track = library.pickHeavy();
-			}
-			BattleMusicClient.debug("engageHeavy: phase=HEAVY, track={}", track == null ? "<none>" : track.getFileName());
-		}
-		// consume the resume token so a re-roll can't reuse it
-		resumeHeavyFile = null;
+		if (resume) track = resumeFile;
+		else if (both) track = library.pickBoth();
+		else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
 		if (track == null) {
-			BattleMusicClient.debug("engageHeavy: no tracks available (heavy or regular), staying silent");
-			// nothing to play: revert. leaving heavyLatched + phase=HEAVY on a silent
-			// channel froze the battle when the regular song ended.
-			phase = prevPhase;
-			heavyLatched = prevLatched;
+			nextTrackAttemptTick = clientTick + LIBRARY_RETRY_TICKS;
 			return;
 		}
-		// bring heavy in first and only cut regular once it actually started, so a failed
-		// start can't leave the battle silent. loop only with a single pickable track,
-		// counted in whichever pool the track actually came from.
-		boolean loop = (library.playableHeavyCount() > 0 ? library.eligibleHeavyCount() : library.eligibleRegularCount()) <= 1;
-		double startSec = (startFrame > 0L) ? 0.0 : library.startSecondsFor(track);
-		heavyChannel.setTrackGain(library.effectiveVolumeFor(track));
-		if (heavyChannel.start(track, loop, startFrame, startSec)) {
-			boolean crossfading = regularChannel.isAudible();
-			double heavyInSeconds = crossfading ? config.heavyCrossfadeSeconds : config.fadeInDurationSeconds;
-			regularChannel.fadeTo(0f, config.heavyCrossfadeSeconds, true);
-			heavyChannel.fadeTo(1f, heavyInSeconds, false);
-			BattleMusicClient.debug("engageHeavy: {} regular -> HEAVY over {}s", crossfading ? "crossfading" : "fading in", heavyInSeconds);
+		if (track.equals(current) && activeChannel.isReady() && (resume || activeChannel.getTargetGain() > 0f)) {
+			// A returning fight or a heavy fallback can keep this voice and frame.
+			activateTrack(activeChannel);
+			return;
+		}
+
+		long frame = resume ? (resumeChannel == null ? resumeFrame : resumeChannel.getPlaybackFrame()) : -1L;
+		MusicChannel next = activeChannel == regularChannel ? heavyChannel : regularChannel;
+		// Save the old fade's final cursor before reusing that channel.
+		if (next == resumeChannel) {
+			next.hardStop();
+			finishResumePoint();
+		}
+		next.setTrackGain(library.effectiveVolumeFor(track));
+		if (next.start(track, eligible <= 1, frame, library.startSecondsFor(track))) {
+			pendingChannel = next;
 		} else {
-			BattleMusicClient.debug("engageHeavy: start failed for {}, keeping current audio", track.getFileName());
-			// escalation didn't happen, don't latch it; maybeUpgradeToHeavy retries next
-			// tick (the failed file is blacklisted so the retry picks another)
-			phase = prevPhase;
-			heavyLatched = prevLatched;
+			delayAfterFailure(track);
 		}
 	}
 
-	/**
-	 * pvp battle with pool=BOTH: one shared pool across both folders, played on
-	 * the regular channel. a boss still escalates; low hp does not (see
-	 * maybeUpgradeToHeavy).
-	 */
+	private void delayAfterFailure(Path track) {
+		long retryTick = clientTick + (MusicLibrary.isPlayable(track) ? PLAYBACK_RETRY_TICKS : 0L);
+		nextTrackAttemptTick = Math.max(nextTrackAttemptTick, retryTick);
+	}
 
-	private void engageBoth(boolean allowResume) {
-		if (!library.hasRegular() && !library.hasHeavy()) {
-			BattleMusicClient.debug("engageBoth: no tracks available, staying silent");
-			return;
+	private void activateTrack(MusicChannel next) {
+		double fadeIn = continuingPlaylist ? Math.min(0.25, config.fadeInDurationSeconds) : config.fadeInDurationSeconds;
+		if (activeChannel != null && activeChannel != next) {
+			boolean sameTrack = next.getLoaded().equals(activeChannel.getLoaded());
+			boolean escalating = phase == Phase.HEAVY && playingPhase == Phase.REGULAR
+					&& activeChannel.isAudible() && activeChannel.getTargetGain() > 0f;
+			double fadeOut = sameTrack ? 0.0 : 0.25;
+			if (escalating && !sameTrack) {
+				fadeOut = config.heavyCrossfadeSeconds;
+				fadeIn = fadeOut;
+			}
+			activeChannel.fadeTo(0f, fadeOut, true);
 		}
-		Phase prevPhase = phase;
-		phase = Phase.REGULAR;
-		Path track;
-		long startFrame = 0L;
-		if (allowResume && canResume(resumeRegularFile)) {
-			track = resumeRegularFile;
-			startFrame = resumeRegularFrame;
-			BattleMusicClient.debug("engageBoth: RESUMING {} at frame {} (within {}s)",
-					track.getFileName(), startFrame, config.resumeWithinSeconds);
-		} else {
-			track = library.pickBoth();
-			BattleMusicClient.debug("engageBoth: phase=REGULAR (PvP pool=both), track={}",
-					track == null ? "<none>" : track.getFileName());
+		next.fadeTo(1f, fadeIn, false);
+		activeChannel = next;
+		playingPhase = phase;
+		continuingPlaylist = false;
+		clearResumePoint();
+
+		if (lastHeartPending && phase == Phase.HEAVY) {
+			lastHeartPending = false;
+			LastHeartFeature feature = BattleMusicClient.lastHeart();
+			if (feature != null) feature.onHeavyFromLowHp();
 		}
-		resumeRegularFile = null;
-		boolean loop = (library.eligibleRegularCount() + library.eligibleHeavyCount()) <= 1;
-		double startSec = (startFrame > 0L) ? 0.0 : library.startSecondsFor(track);
-		regularChannel.setTrackGain(library.effectiveVolumeFor(track));
-		if (track != null && regularChannel.start(track, loop, startFrame, startSec)) {
-			regularChannel.fadeTo(1f, config.fadeInDurationSeconds, false);
-			heavyChannel.fadeTo(0f, 0.25, true);
-		} else {
-			BattleMusicClient.debug("engageBoth: start failed, keeping current audio");
-			phase = prevPhase;
+	}
+
+	private void cancelPendingStart() {
+		if (pendingChannel != null) {
+			pendingChannel.hardStop();
+			pendingChannel = null;
 		}
 	}
 
 	private void beginFadeOut(boolean immediate) {
-		double dur = immediate ? 0.2 : config.fadeOutDurationSeconds;
-		BattleMusicClient.debug("FADE OUT (immediate={}, durationSeconds={})", immediate, dur);
-		rememberResumePoint();
-		regularChannel.fadeTo(0f, dur, true);
-		heavyChannel.fadeTo(0f, dur, true);
+		cancelPendingStart();
+		clearResumePoint();
+		if (!immediate && config.battleResumeEnabled && activeChannel != null && activeChannel.isReady()) {
+			resumeChannel = activeChannel;
+			resumeFile = activeChannel.getLoaded();
+			resumePhase = playingPhase;
+			resumeStampNanos = System.nanoTime();
+		}
+
+		double duration = immediate ? 0.2 : config.fadeOutDurationSeconds;
+		regularChannel.fadeTo(0f, duration, true);
+		heavyChannel.fadeTo(0f, duration, true);
 		phase = Phase.IDLE;
 		battleActive = false;
-		heavyLatched = false;
-		regularUsesBothPool = false;
-		pvpPoolBattle = false;
+		lastHeartPending = false;
 		graceSecondsLeft = 0.0;
 		aggro.clear();
 	}
 
-	/**
-	 * snapshot what each channel is playing so a battle starting within
-	 * {@code resumeWithinSeconds} can continue the track. channels not playing
-	 * get their token cleared.
-	 */
+	private boolean canResume() {
+		return config.battleResumeEnabled && resumeFile != null
+				&& (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
+				&& (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
+				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile);
+	}
 
-	private void rememberResumePoint() {
-		if (!config.battleResumeEnabled) return;
-		// taken while phase is still live, records what the battle actually was
-		resumeWasHeavy = (phase == Phase.HEAVY);
-		boolean remembered = false;
-		if (regularChannel.isLoaded()) {
-			resumeRegularFile = regularChannel.getLoaded();
-			resumeRegularFrame = regularChannel.getPlaybackFrame();
-			remembered = true;
-		} else {
-			resumeRegularFile = null;
-		}
-		if (heavyChannel.isLoaded()) {
-			resumeHeavyFile = heavyChannel.getLoaded();
-			resumeHeavyFrame = heavyChannel.getPlaybackFrame();
-			remembered = true;
-		} else {
-			resumeHeavyFile = null;
-		}
-		if (remembered) {
-			resumeStampNanos = System.nanoTime();
-			BattleMusicClient.debug("Remembered resume point: regular={}@{}, heavy={}@{}",
-					resumeRegularFile == null ? "<none>" : resumeRegularFile.getFileName(), resumeRegularFrame,
-					resumeHeavyFile == null ? "<none>" : resumeHeavyFile.getFileName(), resumeHeavyFrame);
+	private void finishResumePoint() {
+		if (resumeChannel != null && resumeChannel.isFinished()) {
+			resumeFrame = resumeChannel.getPlaybackFrame();
+			resumeChannel = null;
 		}
 	}
 
-	// true if file is a readable, decodable resume target within the cooldown window
-	private boolean canResume(Path file) {
-		if (!config.battleResumeEnabled || file == null || resumeStampNanos == 0L) return false;
-		double age = (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0;
-		return age <= config.resumeWithinSeconds && Files.isReadable(file) && MusicLibrary.isPlayable(file);
-	}
-
-	// true while inside the post-battle resume window; lowers the mob bar for
-	// re-starting a battle ("adrenaline keeps going")
-
-	private boolean inResumeWindow() {
-		if (!config.battleResumeEnabled || resumeStampNanos == 0L) return false;
-		double age = (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0;
-		return age <= config.resumeWithinSeconds;
-	}
-
-	private boolean isFadingOut() {
-		return !battleActive && (regularChannel.isAudible() || heavyChannel.isAudible());
-	}
-
-	private void cancelFadeOutIfNeeded() {
-		// if something pushed the active channel down but we're still fighting, pull it
-		// back to full. only when actually below target: re-firing fadeTo(1, fadeIn)
-		// every tick would stomp the short continuation fade between tracks.
-		MusicChannel active = (phase == Phase.HEAVY) ? heavyChannel
-				: (phase == Phase.REGULAR) ? regularChannel : null;
-		if (active != null && active.getTargetGain() < 1f) {
-			active.fadeTo(1f, config.fadeInDurationSeconds, false);
-		}
-	}
-
-	private void refreshFinishedTracks() {
-		if (!battleActive) return;
-		// check getLoaded() != null, NOT isLoaded(): a finished non-looping track sets
-		// running=false but keeps its loaded path - exactly the "roll the next" case.
-		// fade-out/hardStop clear loaded so those are skipped.
-		if (phase == Phase.HEAVY && heavyChannel.getLoaded() != null && heavyChannel.isFinished()) {
-			BattleMusicClient.debug("Heavy track finished; rolling another");
-			engageHeavy(false);
-			// previous track already ended: quick fade in, not the long start swell
-			if (heavyChannel.isLoaded()) heavyChannel.fadeTo(1f, continuationFadeSeconds(), false);
-		} else if (phase == Phase.REGULAR && regularChannel.getLoaded() != null && regularChannel.isFinished()) {
-			if (regularUsesBothPool) {
-				BattleMusicClient.debug("Regular (PvP both-pool) track finished; rolling another");
-				engageBoth(false);
-			} else {
-				BattleMusicClient.debug("Regular track finished; rolling another");
-				engageRegular(false);
-			}
-			if (regularChannel.isLoaded()) regularChannel.fadeTo(1f, continuationFadeSeconds(), false);
-		}
-	}
-
-	// fade for one track flowing into the next mid-battle; just enough to dodge
-	// a click, capped by the configured fade-in
-	private double continuationFadeSeconds() {
-		return Math.min(0.25, config.fadeInDurationSeconds);
+	private void clearResumePoint() {
+		resumeChannel = null;
+		resumeFile = null;
+		resumeFrame = -1L;
+		resumeStampNanos = 0L;
+		resumePhase = Phase.IDLE;
 	}
 
 	private void tickChannels(double dt) {
 		regularChannel.update(dt);
 		heavyChannel.update(dt);
+		finishResumePoint();
 	}
 
 	// once-per-second status snapshot, gated by config.debug
@@ -571,9 +420,9 @@ public class BattleStateMachine {
 		if (debugAccum < 1.0) return;
 		debugAccum = 0.0;
 		BattleMusicClient.debug(
-				"status: phase={} active={} heavyLatched={} | aggro={}/{} signals={} inRange={} boss={} qualifies={} "
+				"status: phase={} active={} playingPhase={} | aggro={}/{} signals={} inRange={} boss={} qualifies={} "
 						+ "| pvpDmg={}/{}HP combatHot={} combatLeft={}s | hp={} grace={}s | regGain={} heavyGain={}",
-				phase, battleActive, heavyLatched,
+				phase, battleActive, playingPhase,
 				count, config.aggroMobCount, aggro.getLastAggroSignalCount(), aggro.getLastInRangeCount(),
 				boss, qualifies,
 				String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDamageHp()),
@@ -598,58 +447,42 @@ public class BattleStateMachine {
 		return Math.max(0.0, Math.min(0.25, dt));
 	}
 
-	// respawn: cut the held death-screen music and clear battle + resume state.
-	// keeps lastTickNanos so the delta stays smooth; bosses.clear() only drops the
-	// throttle cache so a fast respawn can't read a stale hit from where you died.
-	private void stopForRespawn() {
+	private void clearCombat() {
 		regularChannel.hardStop();
 		heavyChannel.hardStop();
+		activeChannel = null;
+		pendingChannel = null;
 		phase = Phase.IDLE;
+		playingPhase = Phase.IDLE;
 		battleActive = false;
-		heavyLatched = false;
-		regularUsesBothPool = false;
-		pvpPoolBattle = false;
 		graceSecondsLeft = 0.0;
+		battleHeldByMobsOrBoss = false;
 		playerCombatSecondsLeft = 0.0;
 		playerCombatWasHot = false;
 		deathHoldSecondsLeft = 0.0;
-		resumeRegularFile = null;
-		resumeHeavyFile = null;
-		resumeStampNanos = 0L;
-		resumeWasHeavy = false;
+		playerWasDead = false;
+		regularUsesBothPool = false;
+		pvpPoolBattle = false;
+		continuingPlaylist = false;
+		lastHeartPending = false;
+		nextTrackAttemptTick = 0L;
+		clearResumePoint();
 		aggro.clear();
 		damage.clear();
 		bosses.clear();
 	}
 
-	// disconnect: silence everything and reset
 	public void reset() {
-		BattleMusicClient.debug("reset(): disconnect/world unload, silencing everything");
-		regularChannel.hardStop();
-		heavyChannel.hardStop();
-		phase = Phase.IDLE;
-		battleActive = false;
-		heavyLatched = false;
-		regularUsesBothPool = false;
-		pvpPoolBattle = false;
-		graceSecondsLeft = 0.0;
-		playerCombatSecondsLeft = 0.0;
-		playerCombatWasHot = false;
-		deathHoldSecondsLeft = 0.0;
-		playerWasDead = false;
-		resumeRegularFile = null;
-		resumeHeavyFile = null;
-		resumeStampNanos = 0L;
-		resumeWasHeavy = false;
-		aggro.clear();
-		damage.clear();
-		bosses.clear();
+		clearCombat();
+		lastPlayer = null;
+		lastWorld = null;
 		lastTickNanos = 0L;
 	}
 
 	// re-read config-derived state (settings screen saved)
 	public void onConfigChanged() {
 		bosses.refreshExtraIds();
+		nextTrackAttemptTick = clientTick;
 		// folder/song volumes from the Songs tab apply to whatever is already
 		// playing, so the tab feels live (gain is baked per audio chunk, so
 		// this takes effect within ~0.1s)

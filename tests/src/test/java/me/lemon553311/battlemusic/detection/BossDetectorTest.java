@@ -111,4 +111,14 @@ class BossDetectorTest {
 		assertTrue(detector.anyBossNearby(player, world, 11));
 		assertTrue(detector.anyBossNearby(player, world, 11));
 	}
+
+	@Test
+	void cachedBossStopsCountingAsSoonAsItDies() {
+		BossDetector detector = new BossDetector(config);
+		WitherBoss wither = new WitherBoss();
+		world.addEntity(wither);
+		assertTrue(detector.anyBossNearby(player, world, 1));
+		wither.setAlive(false);
+		assertFalse(detector.anyBossNearby(player, world, 2));
+	}
 }

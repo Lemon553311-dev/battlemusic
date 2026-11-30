@@ -39,8 +39,8 @@ Add your music corresponding to the folder.
 
 - **Regular battle** starts when a number of mobs (default 5) in the detection radius (default 25) are attacking the player.
 - **Heavy battle** crossfades when your health is at/below a threshold (default 6HP / 3 hearts), or a boss is nearby. Once heavy, it stays heavy until the whole fight ends.
-- **PvP**: receiving damage (default 6HP / 3 hearts) within a time windows (default 5 seconds) plays combat music (the default music pool is heavy, configurable to regular, heavy or both). The timer resets every hit + the configured timeout for all battles (default 15s) 
-- When there is no detected battle activity, the music continues to play for a set amount of time (default 15s) before beginning to fade out.
+- **PvP** starts combat music after you take enough damage from another player (default 6 HP within 5 seconds). Further player hits refresh the PvP timeout (default 15 seconds). The music pool can be heavy, regular, or both.
+- After mob or boss combat ends, music waits for the fade-out delay (default 7 seconds). PvP-only fights begin fading when their timeout expires.
 
 ## License
 

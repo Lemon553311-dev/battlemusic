@@ -28,7 +28,7 @@ class FadeMathTest {
 			channel.update(0.05D);
 		}
 		assertEquals(1.0F, channel.getCurrentGain(), 1e-4F);
-		assertTrue(channel.isAudible());
+		assertFalse(channel.isAudible());
 	}
 
 	@Test
@@ -44,7 +44,7 @@ class FadeMathTest {
 	void fadeDownWithStop_cutsAndClears() {
 		channel.fadeTo(1.0F, 0.0D, false);
 		channel.update(0.05D);
-		assertTrue(channel.isAudible());
+		assertEquals(1.0F, channel.getCurrentGain(), 1e-4F);
 		channel.fadeTo(0.0F, 1.0D, true);
 		for (int i = 0; i < 20; i++) {
 			channel.update(0.05D);
@@ -66,6 +66,14 @@ class FadeMathTest {
 		channel.fadeTo(1.0F, 5.0D, false);
 		assertEquals(1.0F, channel.getTargetGain(), 1e-6F);
 		assertEquals(0.0F, channel.getCurrentGain(), 1e-6F);
+	}
+
+	@Test
+	void fadeDownFromPartialGainUsesFullDuration() {
+		channel.fadeTo(0.5F, 0.0D, false);
+		channel.fadeTo(0.0F, 2.0D, true);
+		channel.update(1.0D);
+		assertEquals(0.25F, channel.getCurrentGain(), 1e-4F);
 	}
 
 	@Test

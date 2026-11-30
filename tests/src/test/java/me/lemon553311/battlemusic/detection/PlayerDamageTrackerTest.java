@@ -3,6 +3,7 @@ package me.lemon553311.battlemusic.detection;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
@@ -140,6 +141,7 @@ class PlayerDamageTrackerTest {
 		world.addEntity(archer);
 		Projectile arrow = new Projectile();
 		arrow.setPos(1.0D, 0.0D, 0.0D);
+		arrow.deltaMovement = new Vec3(-1.0D, 0.0D, 0.0D);
 		arrow.setOwner(archer);
 		world.addEntity(arrow);
 		self.setHealth(17.0F);
@@ -147,6 +149,41 @@ class PlayerDamageTrackerTest {
 		tracker.update(self, world, 2);
 		assertTrue(tracker.receivedThisTick());
 		assertEquals(3.0D, tracker.getRecentDamageHp());
+	}
+
+	@Test
+	void stationaryPlayerProjectileDoesNotAttributeUnrelatedDamage() {
+		tracker.update(self, world, 1);
+		Projectile arrow = new Projectile();
+		arrow.setPos(1.0D, 0.0D, 0.0D);
+		arrow.setOwner(foe);
+		world.addEntity(arrow);
+		self.setHealth(14.0F);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
+	void syncedDamageSourceWinsOverNearbySwing() {
+		tracker.update(self, world, 1);
+		foe.swinging = true;
+		self.setLastDamageSource(new DamageSource(null));
+		self.setHealth(14.0F);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
+	void syncedPlayerSourceWorksWithAttackerOutOfRange() {
+		tracker.update(self, world, 1);
+		foe.setPos(30.0D, 0.0D, 0.0D);
+		self.setLastDamageSource(new DamageSource(foe));
+		self.setHealth(14.0F);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		assertTrue(tracker.isTriggered());
 	}
 
 	@Test

@@ -85,6 +85,14 @@ tasks {
 	}
 }
 
+// CI publishes its previously verified artifact. Local publishing builds the jar.
+val publishedArtifact = providers.gradleProperty("publishJar")
+	.map { rootProject.layout.projectDirectory.file(it) }
+val uploadJar = publishedArtifact.orElse(tasks.jar.flatMap { it.archiveFile })
+if (publishedArtifact.isPresent) {
+	tasks.named("modrinth") { setDependsOn(emptyList<Any>()) }
+}
+
 modrinth {
 	System.getenv("MODRINTH_TOKEN")?.takeIf { it.isNotBlank() }?.let { token.set(it) }
 	projectId.set(property("mod.modrinth_id") as String)
@@ -93,7 +101,7 @@ modrinth {
 	versionName.set("Battle Music $modVersion ($mcVersion, fabric)")
 	versionType.set("release")
 
-	uploadFile.set(tasks.jar)
+	uploadFile.set(uploadJar)
 
 	gameVersions.set(
 		(property("mod.mc_releases") as String).split(",").map { it.trim() }
@@ -114,7 +122,7 @@ modrinth {
 tasks.register<net.darkhax.curseforgegradle.TaskPublishCurseForge>("publishCurseforge") {
 	group = "publishing"
 	description = "Uploads this version's jar to CurseForge."
-	dependsOn(tasks.jar)
+	if (!publishedArtifact.isPresent) dependsOn(tasks.jar)
 
 	apiToken = System.getenv("CURSEFORGE_TOKEN") ?: ""
 	debugMode = System.getenv("CURSEFORGE_DRY_RUN") == "true"
@@ -123,7 +131,7 @@ tasks.register<net.darkhax.curseforgegradle.TaskPublishCurseForge>("publishCurse
 	// must be project.property(...) here - bare property() resolves against the task
 	val mainFile = upload(
 		project.property("mod.curseforge_id") as String,
-		tasks.jar.flatMap { it.archiveFile }
+		uploadJar
 	)
 	mainFile.displayName = "Battle Music $modVersion ($mcVersion, fabric)"
 	mainFile.releaseType = "release"

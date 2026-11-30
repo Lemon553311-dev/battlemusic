@@ -43,6 +43,7 @@ val copyProdSlice = tasks.register<Copy>("copyProdSlice") {
 			"me/lemon553311/battlemusic/detection/BossDetector.java",
 			"me/lemon553311/battlemusic/detection/HostileStateSignals.java",
 			"me/lemon553311/battlemusic/detection/PlayerDamageTracker.java",
+			"me/lemon553311/battlemusic/detection/ProjectileThreat.java",
 			"me/lemon553311/battlemusic/lasttotem/TotemEdgeDetector.java"
 		)
 	}

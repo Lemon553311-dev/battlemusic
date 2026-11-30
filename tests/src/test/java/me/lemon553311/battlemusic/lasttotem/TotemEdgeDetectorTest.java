@@ -105,6 +105,22 @@ class TotemEdgeDetectorTest {
 		assertTrue(edge.update(10, 1));
 	}
 
+	@Test
+	void damageOnSameTickAsPickupDoesNotFirePendingAlert() {
+		assertFalse(edge.update(0, 2));
+		assertFalse(edge.update(0, 1));
+		assertFalse(edge.update(10, 2));
+	}
+
+	@Test
+	void resetDropsOldDamageAndBaselinesExistingHurtTime() {
+		assertFalse(edge.update(0, 2));
+		assertFalse(edge.update(10, 2));
+		edge.reset();
+		assertFalse(edge.update(10, 2));
+		assertFalse(edge.update(9, 1));
+	}
+
 	/** Hurt-time decay (10 -> 9 -> 8 ...) is not a new hit. */
 	@Test
 	void hurtTimeDecayDoesNotRefire() {

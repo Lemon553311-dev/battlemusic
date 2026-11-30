@@ -152,12 +152,15 @@ class BattleMusicConfigTest {
 	}
 
 	@Test
-	void loadCorruptFile_fallsBackToDefaults() throws Exception {
+	void loadCorruptFile_fallsBackToDefaultsWithoutOverwritingFile() throws Exception {
 		Path dir = temp.resolve("config");
 		Files.createDirectories(dir);
-		Files.write(dir.resolve("battlemusic.json"), "this is not json{{".getBytes(StandardCharsets.UTF_8));
+		Path file = dir.resolve("battlemusic.json");
+		String original = "{\"aggroMobCount\": 12,";
+		Files.write(file, original.getBytes(StandardCharsets.UTF_8));
 		BattleMusicConfig loaded = BattleMusicConfig.load();
 		assertNotNull(loaded);
 		assertEquals(25.0D, loaded.detectionRadius);
+		assertEquals(original, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
 	}
 }
