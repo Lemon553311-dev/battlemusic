@@ -111,7 +111,7 @@ public class MusicChannel {
 
 		public boolean supportsSeek(double seconds) {
 			long frame = (long) (seconds * sampleRate);
-			return Double.isFinite(seconds) && frame > 0 && frame < length;
+			return Double.isFinite(seconds) && seconds < durationSeconds() && frame > 0 && frame < length;
 		}
 
 		public double durationSeconds() {
