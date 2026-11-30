@@ -1,7 +1,7 @@
 name: Minecraft Client Tests
 
 on:
-  pull_request:
+  push:
 
 permissions:
   contents: read
