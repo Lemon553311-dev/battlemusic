@@ -37,12 +37,12 @@ final class ClientScenarios {
 		scenario("Settings enable and disable live playback. A Wither must be in range.");
 		summonBoss(4);
 		awaitBossAt(4);
-		quietForTicks(20, "a nearby Wither played music while disabled");
+		quietForTicks(0, 20, "a nearby Wither played music while disabled");
 
 		moveBoss(16);
 		awaitBossAt(16);
 		toggle("Enabled", "enabled", false, true);
-		quietForTicks(20, "a Wither outside the configured radius started playback");
+		quietForTicks(0, 20, "a Wither outside the configured radius started playback");
 
 		moveBoss(4);
 		awaitBossAt(4);
@@ -51,7 +51,7 @@ final class ClientScenarios {
 		toggle("Enabled", "enabled", true, false);
 		awaitClosed(heavy);
 		require(heavy.wasFlushed(), "Disabling Battle Music must flush the current line");
-		quietForTicks(20, "music restarted while disabled");
+		quietForTicks(1, 20, "music restarted while disabled");
 
 		server.command("kill @e[type=minecraft:wither]");
 		client.await("the Wither to disappear", 15, () -> client.livingEntities("WitherBoss").isEmpty());
@@ -59,15 +59,20 @@ final class ClientScenarios {
 	}
 
 	private void testMobThresholdAndCrossfade() throws Exception {
-		scenario("One hostile is below threshold. Two start Regular. A Wither crossfades to Heavy.");
+		scenario("Mob count and line of sight gate Regular. A Wither crossfades to Heavy.");
+		int regularIndex = audio.count();
 		summonCreeper(3);
 		awaitCreepers(1);
-		quietForTicks(20, "one hostile met the two-mob threshold");
+		quietForTicks(regularIndex, 20, "one hostile met the two-mob threshold");
 
-		int regularIndex = audio.count();
+		server.command("fill -3 100 2 3 103 2 minecraft:stone");
+		toggle("Require line of sight", "requireLineOfSight", false, true);
 		summonCreeper(5);
 		awaitCreepers(2);
+		quietForTicks(regularIndex, 20, "mobs behind a wall ignored the line-of-sight setting");
+		toggle("Require line of sight", "requireLineOfSight", true, false);
 		RecordingAudioLine regular = awaitTrack("regular.ogg", regularIndex);
+		server.command("fill -3 100 2 3 103 2 minecraft:air");
 		require(regular.getFormat().getChannels() == 1, "The Regular fixture must play mono PCM");
 		client.await("the Regular track to fade in", 10,
 				() -> gain(channelPlaying("regular.ogg")) > 0.95f);
@@ -83,8 +88,13 @@ final class ClientScenarios {
 		server.command("kill @e[type=minecraft:wither]", "kill @e[type=minecraft:creeper]");
 		client.await("the fight to end", 15, () -> client.livingEntities("WitherBoss").isEmpty()
 				&& client.livingEntities("Creeper").isEmpty());
+		client.await("the ending track to fade before its audio line closes", 10, () -> {
+			Object channel = channelPlaying("heavy.ogg");
+			return channel != null && ((Number) call(channel, "getTargetGain")).floatValue() == 0f
+					&& gain(channel) > 0f && heavy.isOpen();
+		});
 		awaitClosed(heavy);
-		quietForTicks(20, "music reopened a line after combat ended");
+		quietForTicks(heavyIndex + 1, 20, "music reopened a line after combat ended");
 	}
 
 	private void testSeekModeAndDisconnect() throws Exception {
@@ -108,9 +118,12 @@ final class ClientScenarios {
 		require(track.isOpen() && audio.count() == firstLine + 1,
 				"Seek Mode opened a replacement audio line on escalation");
 
+		int beforeDisconnect = track.flushCount();
 		server.command("kick @a Battle Music client test complete");
 		client.await("the server disconnect", 20, () -> client.player() == null);
 		awaitClosed(track);
+		require(track.flushCount() > beforeDisconnect && !track.wasDrained(),
+				"Disconnect must discard queued audio");
 		require(audio.openLines().isEmpty(), "A playback line survived disconnect");
 		client.onClient(() -> {
 			for (Object channel : client.channels()) {
@@ -130,8 +143,7 @@ final class ClientScenarios {
 		});
 	}
 
-	private void quietForTicks(int ticks, String problem) throws Exception {
-		int lines = audio.count();
+	private void quietForTicks(int lines, int ticks, String problem) throws Exception {
 		long initial = client.onClient(client::ticks);
 		client.await("a quiet interval of " + ticks + " client world ticks", 15, () -> {
 			require(audio.count() == lines && audio.openLines().isEmpty(), problem);

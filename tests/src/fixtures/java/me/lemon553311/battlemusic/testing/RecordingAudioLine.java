@@ -22,7 +22,7 @@ public final class RecordingAudioLine implements SourceDataLine {
 	private volatile boolean open;
 	private volatile boolean running;
 	private volatile boolean drained;
-	private volatile boolean flushed;
+	private volatile int flushCount;
 
 	public RecordingAudioLine(boolean holdOnSignal) {
 		this.holdOnSignal = holdOnSignal;
@@ -72,10 +72,11 @@ public final class RecordingAudioLine implements SourceDataLine {
 	public int bytesWritten() { return bytesWritten; }
 	public byte[] firstSignalChunk() { return firstSignalChunk.clone(); }
 	public boolean wasDrained() { return drained; }
-	public boolean wasFlushed() { return flushed; }
+	public boolean wasFlushed() { return flushCount > 0; }
+	public int flushCount() { return flushCount; }
 
 	@Override public void drain() { drained = true; }
-	@Override public void flush() { flushed = true; }
+	@Override public void flush() { flushCount++; }
 	@Override public void stop() { running = false; }
 	@Override public void close() {
 		open = false;

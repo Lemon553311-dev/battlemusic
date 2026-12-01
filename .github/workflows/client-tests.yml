@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: minecraft-client-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -44,7 +48,7 @@ jobs:
       - name: Install virtual display and software OpenGL
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libflite1
 
       - name: Run Battle Music in Minecraft
         env:

@@ -1,10 +1,12 @@
 package me.lemon553311.battlemusic.clienttest;
 
 import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -23,26 +25,73 @@ final class RunningClient {
 		execute = clientType.getMethod("execute", Runnable.class);
 	}
 
-	static RunningClient awaitConnection(Instrumentation instrumentation) throws Exception {
+	static RunningClient awaitStartup(Instrumentation instrumentation) throws Exception {
 		long deadline = deadline(150);
 		while (System.nanoTime() < deadline) {
-			Class<?> mod = null;
-			Class<?> minecraft = null;
-			for (Class<?> type : instrumentation.getAllLoadedClasses()) {
-				if (type.getName().equals("me.lemon553311.battlemusic.BattleMusicClient")) mod = type;
-				if (type.getName().equals("net.minecraft.client.Minecraft")) minecraft = type;
-			}
-			if (mod != null && minecraft != null) {
+			for (Class<?> mod : instrumentation.getAllLoadedClasses()) {
+				if (!mod.getName().equals("me.lemon553311.battlemusic.BattleMusicClient")) continue;
+				if (invoke(mod.getMethod("config"), null) == null) continue;
+				Class<?> minecraft = Class.forName("net.minecraft.client.Minecraft", false, mod.getClassLoader());
 				Object instance = invoke(minecraft.getMethod("getInstance"), null);
 				if (instance != null) {
 					RunningClient client = new RunningClient(mod, minecraft, instance);
-					client.await("the player to join the local Minecraft server", 100, () -> client.player() != null);
+					client.await("the resource loading overlay to clear", 120,
+							() -> read(instance, "screen") != null && call(instance, "getOverlay") == null);
 					return client;
 				}
 			}
 			Thread.sleep(100);
 		}
 		throw new AssertionError("Minecraft and the Battle Music client entrypoint failed to load");
+	}
+
+	void connect(int port) throws Exception {
+		onClient(() -> {
+			Class<?> screenClass = type("net.minecraft.client.gui.screens.Screen");
+			Class<?> clientClass = type("net.minecraft.client.Minecraft");
+			Class<?> connectScreen = type("net.minecraft.client.gui.screens.ConnectScreen");
+			Object parent = read(minecraft, "screen");
+			// 1.16.5 opens a connection when its ConnectScreen is constructed.
+			try {
+				Constructor<?> legacy = connectScreen.getConstructor(screenClass, clientClass, String.class, int.class);
+				Object screen = legacy.newInstance(parent, minecraft, "127.0.0.1", port);
+				call(minecraft, "setScreen", new Class<?>[] {screenClass}, screen);
+				return null;
+			} catch (NoSuchMethodException newerClient) {
+				// Later clients expose a static connect method.
+			}
+
+			Class<?> addressClass = type("net.minecraft.client.multiplayer.resolver.ServerAddress");
+			Class<?> dataClass = type("net.minecraft.client.multiplayer.ServerData");
+			String ip = "127.0.0.1:" + port;
+			Object address = invoke(addressClass.getMethod("parseString", String.class), null, ip);
+			Object data = serverData(dataClass, ip);
+			Class<?>[] required = {screenClass, clientClass, addressClass, dataClass};
+			for (Method method : connectScreen.getMethods()) {
+				if (!method.getName().equals("startConnecting")) continue;
+				Class<?>[] parameters = method.getParameterTypes();
+				if (!Arrays.equals(Arrays.copyOf(parameters, required.length), required)) continue;
+				Object[] arguments = Arrays.copyOf(new Object[] {parent, minecraft, address, data}, parameters.length);
+				for (int index = required.length; index < arguments.length; index++) {
+					if (parameters[index] == boolean.class) arguments[index] = false;
+				}
+				invoke(method, null, arguments);
+				return null;
+			}
+			throw new AssertionError("This client did not expose a compatible connection screen");
+		});
+		await("the player to join the local Minecraft server", 60, () -> player() != null);
+	}
+
+	private Object serverData(Class<?> dataClass, String ip) throws Exception {
+		try {
+			return dataClass.getConstructor(String.class, String.class, boolean.class)
+					.newInstance("Battle Music tests", ip, false);
+		} catch (NoSuchMethodException newerClient) {
+			Class<?> serverType = type("net.minecraft.client.multiplayer.ServerData$Type");
+			return dataClass.getConstructor(String.class, String.class, serverType)
+					.newInstance("Battle Music tests", ip, serverType.getField("OTHER").get(null));
+		}
 	}
 
 	void await(String description, int seconds, Check<Boolean> condition) throws Exception {

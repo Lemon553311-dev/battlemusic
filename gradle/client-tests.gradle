@@ -1,27 +1,24 @@
 // Applied only by the client test runner. The agent and server stay outside the mod jar.
 def testDir = rootProject.file(providers.gradleProperty('battleMusicClientTest').get())
 def gameDir = new File(testDir, 'client')
-def port = new File(testDir, 'port').text.trim()
 def agent = "-javaagent:${new File(testDir, 'client-test.jar').absolutePath}=${testDir.absolutePath}".toString()
-def address = "127.0.0.1:${port}".toString()
-def legacyConnection = project.name ==~ /1\.(16|17|18|19)\..+/
-def connectionArgs = legacyConnection ? ['--server', '127.0.0.1', '--port', port] : ['--quickPlayMultiplayer', address]
 
 if (extensions.findByName('neoForge') != null && plugins.hasPlugin('net.neoforged.moddev')) {
     neoForge.mods.maybeCreate('battlemusic').sourceSet(sourceSets.main)
     neoForge.runs.named('client') {
         gameDirectory = gameDir
         jvmArgument(agent)
-        connectionArgs.each { programArgument(it) }
     }
 } else {
     loom.runs.named('client') {
         runDir(project.relativePath(gameDir))
         vmArg(agent)
-        connectionArgs.each { programArg(it) }
     }
     def launcher = javaToolchains.launcherFor(java.toolchain)
     tasks.named('runClient', JavaExec) {
         javaLauncher.set(launcher)
+        // The runner already supplies a display. Loom's Xvfb wrapper drops the
+        // bare classpath used by Java 8 launches.
+        useXvfb.set(false)
     }
 }

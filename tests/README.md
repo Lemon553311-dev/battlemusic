@@ -29,22 +29,34 @@ The HTML report lives in `tests/build/reports/tests/test/index.html`.
 - `src/fixtures` holds the recording line and generated one-second, 24 kHz
   Vorbis sine tones. Both suites use these fixtures.
 
-## Fabric client smoke test
+## Minecraft client suite
 
-Pushes and pull requests run the separate test mod in `src/gametest` on Fabric 1.21.8.
-It joins a flat world, moves a Wither into detection range, checks that
-the Heavy track produces PCM with both music pools populated, and verifies
-that disconnect stops and flushes playback.
-The GameTest runner closes the client automatically. The same task runs
-locally with a display or under Xvfb on Linux.
+Pushes and pull requests run one client job for every target in
+`settings.gradle.kts`. Each job launches the corresponding Fabric, Forge,
+or NeoForge client and joins a matching vanilla server over loopback.
+
+- Switch Enabled, Require line of sight, and Seek Mode through the Cloth
+  Config widgets. Save, check the live configuration, and reload from disk.
+- Check that one ignited Creeper is below the two-mob threshold, that a wall
+  blocks detection while line of sight is required, and that moving a Wither
+  in range triggers Heavy.
+- Decode real Vorbis audio and verify Regular and Heavy output, overlapping
+  crossfade, fade after combat, and the same-track Seek Mode transition.
+- Disconnect mid-playback and check that both channels clear and the line
+  flushes and closes.
+
+On Linux with a JDK 25, Python 3, Xvfb, xauth, and software OpenGL installed,
+run a single target with:
 
 ```sh
-./gradlew :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon
+python3 .github/scripts/client-test.py 1.21.8-fabric
 ```
 
-The test uses `versions/1.21.8-fabric/build/run/clientGameTest/` for its
-config, world, playlist, and logs. GitHub Actions uploads those logs when
-the job fails. The release matrix checks compilation across the supported
-targets. The smoke test covers the Fabric client lifecycle on 1.21.8, while
-HUD rendering, other loaders, and physical audio output need a matching
-runtime check.
+Each run gets its own config, music, and world under
+`build/client-tests/<target>/`. GitHub Actions attaches the client and
+server logs on failure. The harness records PCM at the Java Sound line.
+The physical audio device, visual HUD quality, and multiplayer PvP still
+need separate coverage.
+
+The original Fabric 1.21.8 GameTest can also be run locally with
+`./gradlew :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon`.
