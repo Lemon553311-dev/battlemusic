@@ -13,6 +13,7 @@ public final class BattleMusicClient {
 	public static final String MOD_ID = "battlemusic";
 
 	public static final StubLogger LOGGER = new StubLogger();
+	public static int heavyFromLowHpCalls;
 
 	private static BattleMusicConfig config = new BattleMusicConfig();
 
@@ -30,7 +31,9 @@ public final class BattleMusicClient {
 		// no-op: production debug logging is off in tests
 	}
 
-	public static void onHeavyFromLowHp() {}
+	public static void onHeavyFromLowHp() {
+		heavyFromLowHpCalls++;
+	}
 
 	public static void showPlaybackProblem(LocalPlayer player, String message) {}
 

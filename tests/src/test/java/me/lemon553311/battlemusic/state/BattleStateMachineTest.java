@@ -46,6 +46,7 @@ class BattleStateMachineTest {
 		config.fadeOutDurationSeconds = 0.5;
 		config.resumeWithinSeconds = 0.5;
 		BattleMusicClient.setConfig(config);
+		BattleMusicClient.heavyFromLowHpCalls = 0;
 		engine.init();
 		library = new MusicLibrary(temp);
 		library.ensureFolders();
@@ -80,6 +81,7 @@ class BattleStateMachineTest {
 
 		player.setHealth((float) config.heavyHealthThreshold);
 		tick();
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls, "alert on escalation before the replacement is ready");
 		assertEquals(heavyTrack, heavy.getLoaded());
 		assertEquals(1f, regular.getCurrentGain(), "keep the old track until the replacement is ready");
 		tick();
@@ -93,6 +95,46 @@ class BattleStateMachineTest {
 		assertEquals(1f, heavy.getCurrentGain());
 		assertEquals(1, regular.starts);
 		assertEquals(1, heavy.starts);
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls);
+	}
+
+	@Test
+	void lowHealthBattleStartAlertsWithNoSongs() throws Exception {
+		Files.delete(regularTrack);
+		Files.delete(heavyTrack);
+		library.rescan();
+		player.setHealth((float) config.heavyHealthThreshold);
+		addAggressiveMob();
+		addAggressiveMob();
+
+		tick();
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls);
+		tick();
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls);
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void seekModeRetriesItsOnlySongAfterAnOutputFailure() {
+		config.seekMode = true;
+		BattleMusicConfig.SongSetting song = new BattleMusicConfig.SongSetting();
+		song.seekSeconds = 0.5;
+		config.songSettings.put(MusicLibrary.REGULAR_DIR + "/regular.ogg", song);
+		regular.failNextSeek = true;
+		addAggressiveMob();
+		addAggressiveMob();
+
+		tick(); // prepare the song
+		tick(); // observe the playback failure
+		for (int i = 0; i < 39; i++) tick();
+		assertEquals(1, regular.starts, "wait for the retry cooldown");
+
+		tick();
+		assertEquals(2, regular.starts);
+		assertEquals(regularTrack, regular.getLoaded());
+		tick();
+		assertEquals(1f, regular.getTargetGain());
 	}
 
 	@Test
@@ -269,6 +311,8 @@ class BattleStateMachineTest {
 		private long playbackFrame;
 		private int starts;
 		private boolean stopAtZero;
+		private boolean failNextSeek;
+		private boolean failed;
 
 		TestChannel(AudioEngine engine, String name) {
 			super(engine, name);
@@ -281,6 +325,14 @@ class BattleStateMachineTest {
 			startFrame = frame;
 			playbackFrame = frame;
 			starts++;
+			return true;
+		}
+
+		@Override
+		public boolean startSeek(Path track, double seekSeconds, boolean heavy, long frame) {
+			start(track, true, frame, 0.0);
+			failed = failNextSeek;
+			failNextSeek = false;
 			return true;
 		}
 
@@ -301,11 +353,12 @@ class BattleStateMachineTest {
 			super.hardStop();
 			track = null;
 			stopAtZero = false;
+			failed = false;
 		}
 
 		@Override public Path getLoaded() { return track; }
-		@Override public boolean isReady() { return track != null; }
-		@Override public boolean isFinished() { return track == null; }
+		@Override public boolean isReady() { return track != null && !failed; }
+		@Override public boolean isFinished() { return track == null || failed; }
 		@Override public long getPlaybackFrame() { return playbackFrame; }
 	}
 }

@@ -56,7 +56,6 @@ public class BattleStateMachine {
 	private boolean continuingPlaylist;
 	private long nextTrackAttemptTick;
 	private long nextProblemNoticeTick;
-	private boolean lastHeartPending;
 	// Null in Heavy Playlist mode. An encounter keeps its original seek points.
 	private Map<Path, Double> battleSeekPoints;
 	private boolean emptySeekNoticeShown;
@@ -253,10 +252,10 @@ public class BattleStateMachine {
 				? BattleMusicConfig.PvpMusicPool.HEAVY : config.playerCombatMusicPool;
 		pvpPoolBattle = playerCombatHot && !boss && !manyMobs && pool != BattleMusicConfig.PvpMusicPool.HEAVY;
 		regularUsesBothPool = pvpPoolBattle && pool == BattleMusicConfig.PvpMusicPool.BOTH;
-		lastHeartPending = lowHp && !boss && !manyMobs && !playerCombatHot;
 		boolean resumeHeavy = canResume() && resumePhase == Phase.HEAVY;
 		phase = (boss || manyMobs || (!pvpPoolBattle && (lowHp || playerCombatHot || resumeHeavy)))
 				? Phase.HEAVY : Phase.REGULAR;
+		if (lowHp && !boss && !manyMobs && !playerCombatHot) BattleMusicClient.onHeavyFromLowHp();
 
 		BattleMusicClient.debug("BATTLE START (phase={}, boss={}, hp={}, pvp={}, mobs={})",
 				phase, boss, player.getHealth(), playerCombatHot, count);
@@ -269,7 +268,7 @@ public class BattleStateMachine {
 		boolean pvpHeavy = playerCombatHot && config.playerCombatMusicPool == BattleMusicConfig.PvpMusicPool.HEAVY;
 		if (boss || manyMobs || lowHp || pvpHeavy) {
 			phase = Phase.HEAVY;
-			lastHeartPending = lowHp && !boss && !manyMobs && !playerCombatHot;
+			if (lowHp && !boss && !manyMobs && !playerCombatHot) BattleMusicClient.onHeavyFromLowHp();
 			nextTrackAttemptTick = clientTick;
 			continuingPlaylist = false;
 			if (battleSeekPoints == null) cancelPendingStart();
@@ -304,7 +303,6 @@ public class BattleStateMachine {
 		if (seekMode && activeChannel != null && activeChannel.getTargetGain() > 0f
 				&& playingPhase == Phase.REGULAR && phase == Phase.HEAVY && activeChannel.jumpToHeavy()) {
 			playingPhase = Phase.HEAVY;
-			showLastHeartIfPending();
 			return;
 		}
 		if (activeChannel != null && playingPhase == phase && activeChannel.getTargetGain() > 0f) return;
@@ -361,7 +359,8 @@ public class BattleStateMachine {
 	}
 
 	private void reportPlaybackFailure(LocalPlayer player, Path track, boolean invalidSeekPoint) {
-		if (battleSeekPoints != null) {
+		boolean playable = MusicLibrary.isPlayable(track);
+		if (battleSeekPoints != null && (invalidSeekPoint || !playable || Files.notExists(track))) {
 			battleSeekPoints.remove(track);
 			if (track != null && track.equals(resumeFile)) clearResumePoint();
 		} else {
@@ -372,8 +371,10 @@ public class BattleStateMachine {
 		String file = track.getFileName().toString();
 		if (invalidSeekPoint) {
 			BattleMusicClient.showPlaybackProblem(player, file + " has an invalid Heavy starts at timestamp. Use a point inside the song.");
-		} else {
+		} else if (!playable) {
 			BattleMusicClient.showPlaybackProblem(player, "Could not play " + file + ". Check that it is Ogg Vorbis and see the game log.");
+		} else {
+			BattleMusicClient.showPlaybackProblem(player, "Could not play " + file + ". See the game log for details.");
 		}
 	}
 
@@ -401,15 +402,6 @@ public class BattleStateMachine {
 		continuingPlaylist = false;
 		clearResumePoint();
 		if (battleSeekPoints != null) emptySeekNoticeShown = false;
-
-		showLastHeartIfPending();
-	}
-
-	private void showLastHeartIfPending() {
-		if (lastHeartPending && phase == Phase.HEAVY) {
-			lastHeartPending = false;
-			BattleMusicClient.onHeavyFromLowHp();
-		}
 	}
 
 	private void cancelPendingStart() {
@@ -437,7 +429,6 @@ public class BattleStateMachine {
 		phase = Phase.IDLE;
 		battleActive = false;
 		battleSeekPoints = null;
-		lastHeartPending = false;
 		graceSecondsLeft = 0.0;
 		aggro.clear();
 	}
@@ -527,7 +518,6 @@ public class BattleStateMachine {
 		regularUsesBothPool = false;
 		pvpPoolBattle = false;
 		continuingPlaylist = false;
-		lastHeartPending = false;
 		nextTrackAttemptTick = 0L;
 		clearResumePoint();
 		aggro.clear();
