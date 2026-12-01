@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+build=(bash ./gradlew "$@" --console=plain)
+build_log=$(mktemp)
+trap 'rm -f "$build_log"' EXIT
+
+if "${build[@]}" 2>&1 | tee "$build_log"; then
+  exit 0
+else
+  build_status=$?
+fi
+
+if ! grep -Eq \
+  -e '^Plugin \[id: .* was not found' \
+  -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
+  -e '^[[:space:]>]*Could not (download |get resource |GET |HEAD )' \
+  "$build_log"; then
+  exit "$build_status"
+fi
+
+echo "::warning::Gradle dependency resolution failed. Retrying once in 10 seconds."
+sleep 10
+"${build[@]}" --refresh-dependencies
