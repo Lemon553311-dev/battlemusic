@@ -7,10 +7,13 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Stream;
@@ -32,23 +35,45 @@ public class MusicLibrary {
 	private Path lastRegular;
 	private Path lastHeavy;
 	private Path lastBoth;
+	private Path lastSeek;
 
 	// cached folder mtimes so rescanIfChanged() is cheap
 	private long lastRegularMtime = 0L;
 	private long lastHeavyMtime = 0L;
 
-	// files stb failed to decode this session (e.g. ogg opus rips). without this,
-	// a single broken track gets re-picked and fails every tick, spamming the log.
-	// cleared on rescan so a fixed file gets retried.
-	private static final Set<String> UNPLAYABLE = ConcurrentHashMap.newKeySet();
+	// Remember the version that failed so an in-place replacement can be retried.
+	private static final Map<Path, BasicFileAttributes> UNPLAYABLE = new ConcurrentHashMap<>();
 
-	// mark a file undecodable for this session; true only the first time
 	public static boolean markUnplayable(Path p) {
-		return p != null && UNPLAYABLE.add(p.toAbsolutePath().toString());
+		BasicFileAttributes version = p == null ? null : fileVersion(p);
+		return version != null && markUnplayable(p, version);
+	}
+
+	static boolean markUnplayable(Path path, BasicFileAttributes version) {
+		return sameVersion(version, fileVersion(path))
+				&& UNPLAYABLE.putIfAbsent(path.toAbsolutePath().normalize(), version) == null;
 	}
 
 	public static boolean isPlayable(Path p) {
-		return p != null && !UNPLAYABLE.contains(p.toAbsolutePath().toString());
+		return p != null && !UNPLAYABLE.containsKey(p.toAbsolutePath().normalize());
+	}
+
+	private static BasicFileAttributes fileVersion(Path path) {
+		try {
+			return Files.readAttributes(path, BasicFileAttributes.class);
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	private static boolean sameVersion(BasicFileAttributes first, BasicFileAttributes second) {
+		return second != null && first.size() == second.size()
+				&& first.lastModifiedTime().equals(second.lastModifiedTime())
+				&& Objects.equals(first.fileKey(), second.fileKey());
+	}
+
+	public static boolean isSameFileVersion(Path path, BasicFileAttributes version) {
+		return version != null && sameVersion(version, fileVersion(path));
 	}
 
 	private static List<Path> playable(List<Path> list) {
@@ -150,6 +175,10 @@ public class MusicLibrary {
 		return eligibleCount(heavy);
 	}
 
+	public synchronized boolean isEligible(Path track) {
+		return isPlayable(track) && (regular.contains(track) || heavy.contains(track)) && weightOf(track) > 0.0;
+	}
+
 	private int eligibleCount(List<Path> list) {
 		int n = 0;
 		for (Path p : list) if (isPlayable(p) && weightOf(p) > 0.0) n++;
@@ -190,6 +219,11 @@ public class MusicLibrary {
 		return (s != null) ? Math.max(0.0, s.startSeconds) : 0.0;
 	}
 
+	public Double seekSecondsFor(Path p) {
+		BattleMusicConfig.SongSetting setting = settingFor(p);
+		return setting == null ? null : setting.seekSeconds;
+	}
+
 	// folder volume * per-song volume
 	public float effectiveVolumeFor(Path p) {
 		BattleMusicConfig cfg = BattleMusicClient.config();
@@ -208,11 +242,13 @@ public class MusicLibrary {
 
 	// weighted random pick, avoiding an immediate repeat. tracks with weight 0
 	// ("never plays") are excluded; null when nothing is pickable.
-	private Path pickWeighted(List<Path> list, Path avoid) {
+	private Path pickWeighted(List<Path> list, Path avoid, Path currentlyPlaying) {
 		List<Path> eligible = new ArrayList<>(list.size());
 		for (Path p : list) if (weightOf(p) > 0.0) eligible.add(p);
 		if (eligible.isEmpty()) return null;
 		if (eligible.size() == 1) return eligible.get(0);
+		// During a handoff, crossfade to a different track whenever one exists.
+		eligible.remove(currentlyPlaying);
 		double total = 0.0;
 		for (Path p : eligible) total += weightOf(p);
 		Path choice = eligible.get(eligible.size() - 1);
@@ -229,13 +265,21 @@ public class MusicLibrary {
 	}
 
 	public synchronized Path pickRegular() {
-		lastRegular = pickWeighted(playable(regular), lastRegular);
+		return pickRegular(null);
+	}
+
+	public synchronized Path pickRegular(Path currentlyPlaying) {
+		lastRegular = pickWeighted(playable(regular), lastRegular, currentlyPlaying);
 		BattleMusicClient.debug("Picked regular track: {}", lastRegular == null ? "<none>" : lastRegular.getFileName());
 		return lastRegular;
 	}
 
 	public synchronized Path pickHeavy() {
-		lastHeavy = pickWeighted(playable(heavy), lastHeavy);
+		return pickHeavy(null);
+	}
+
+	public synchronized Path pickHeavy(Path currentlyPlaying) {
+		lastHeavy = pickWeighted(playable(heavy), lastHeavy, currentlyPlaying);
 		BattleMusicClient.debug("Picked heavy track: {}", lastHeavy == null ? "<none>" : lastHeavy.getFileName());
 		return lastHeavy;
 	}
@@ -253,19 +297,44 @@ public class MusicLibrary {
 			union.addAll(reg);
 			union.addAll(hvy);
 		}
-		lastBoth = pickWeighted(union, lastBoth);
+		lastBoth = pickWeighted(union, lastBoth, null);
 		BattleMusicClient.debug("Picked track (PvP both-pool): {}", lastBoth == null ? "<none>" : lastBoth.getFileName());
 		return lastBoth;
 	}
 
-	// rescan only if a folder mtime changed (folder mtime updates on add/remove,
-	// not on in-place file edits - fine for us)
-    public synchronized boolean rescanIfChanged() {
+	/** Freeze configured timestamps for the encounter. The decoder checks the file and bounds. */
+	public synchronized Map<Path, Double> seekPoints() {
+		Map<Path, Double> points = new LinkedHashMap<>();
+		for (Path track : regular) addSeekPoint(points, track);
+		for (Path track : heavy) addSeekPoint(points, track);
+		return points;
+	}
+
+	private void addSeekPoint(Map<Path, Double> points, Path track) {
+		Double seconds = seekSecondsFor(track);
+		if (seconds != null && isPlayable(track) && weightOf(track) > 0.0) points.put(track, seconds);
+	}
+
+	public synchronized Path pickSeek(Map<Path, Double> points) {
+		List<Path> candidates = new ArrayList<>(points.size());
+		for (Path track : points.keySet()) {
+			if (isPlayable(track)) candidates.add(track);
+		}
+		lastSeek = pickWeighted(candidates, lastSeek, null);
+		return lastSeek;
+	}
+
+	// Folder timestamps catch additions/removals. Check rejected files
+	// individually so edits that leave the directory unchanged are noticed.
+	public synchronized boolean rescanIfChanged() {
 		long regMtime = folderMtime(root.resolve(REGULAR_DIR));
 		long hvyMtime = folderMtime(root.resolve(HEAVY_DIR));
-		if (regMtime == lastRegularMtime && hvyMtime == lastHeavyMtime) return false;
-		rescan();
-		return true;
+		if (regMtime != lastRegularMtime || hvyMtime != lastHeavyMtime) {
+			rescan();
+			return true;
+		}
+		return UNPLAYABLE.entrySet().removeIf(entry ->
+				!sameVersion(entry.getValue(), fileVersion(entry.getKey())));
 	}
 
 	private static long folderMtime(Path dir) {

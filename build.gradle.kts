@@ -91,6 +91,23 @@ dependencies {
 	}
 }
 
+if (project.name == "1.21.8-fabric") {
+	val testModId = "battlemusic_client_tests"
+	fabricApi.configureTests {
+		createSourceSet.set(true)
+		modId.set(testModId)
+		enableGameTests.set(false)
+	}
+	sourceSets.named("gametest") {
+		// Stonecutter already resolves src/gametest from the shared source tree.
+		java.srcDir(rootProject.file("tests/src/fixtures/java"))
+		resources.srcDir(rootProject.file("tests/src/fixtures/resources"))
+	}
+	loom.runs.named("clientGameTest") {
+		systemProperties.put("fabric.client.gametest.modid", testModId)
+	}
+}
+
 java {
 	withSourcesJar()
 	sourceCompatibility = requiredJava
@@ -99,6 +116,10 @@ java {
 		vendor = JvmVendorSpec.ADOPTIUM
 		languageVersion = JavaLanguageVersion.of(requiredJava.majorVersion)
 	}
+}
+
+if (providers.gradleProperty("battleMusicClientTest").isPresent) {
+	apply(from = rootProject.file("gradle/client-tests.gradle"))
 }
 
 tasks {
@@ -116,6 +137,7 @@ tasks {
 			// ---- Forge / NeoForge metadata (blank on Fabric tiers) ----
 			"fml_range" to (project.findProperty("mod.fml_range") ?: ""),
 			"loader_dep_id" to (if (loader == "neoforge") "neoforge" else "forge"),
+			"dependency_requirement" to (if (loader == "neoforge") "type=\"required\"" else "mandatory=true"),
 			"loader_range" to (project.findProperty("mod.loader_range") ?: ""),
 			"mc_range_maven" to (project.findProperty("mod.mc_range_maven") ?: ""),
 			"display_test_line" to (project.findProperty("mod.display_test_line") ?: ""),
@@ -165,6 +187,14 @@ tasks {
 // Needs MODRINTH_TOKEN + MOD_VERSION (set by release.yml on a v* tag);
 // without them ordinary builds are unaffected. MODRINTH_DRY_RUN=true to test.
 // ---------------------------------------------------------------------------
+// CI publishes its previously verified artifact. Local publishing builds the jar.
+val publishedArtifact = providers.gradleProperty("publishJar")
+	.map { rootProject.layout.projectDirectory.file(it) }
+val uploadJar = publishedArtifact.orElse(tasks.remapJar.flatMap { it.archiveFile })
+if (publishedArtifact.isPresent) {
+	tasks.named("modrinth") { setDependsOn(emptyList<Any>()) } // Minotaur adds assemble by default.
+}
+
 modrinth {
 	System.getenv("MODRINTH_TOKEN")?.takeIf { it.isNotBlank() }?.let { token.set(it) }
 	projectId.set(property("mod.modrinth_id") as String)
@@ -173,7 +203,7 @@ modrinth {
 	versionName.set("Battle Music $modVersion ($mcVersion, $loader)")
 	versionType.set("release")
 
-	uploadFile.set(tasks.remapJar.flatMap { it.archiveFile })
+	uploadFile.set(uploadJar)
 
 	gameVersions.set(
 		(property("mod.mc_releases") as String).split(",").map { it.trim() }
@@ -208,7 +238,7 @@ modrinth {
 tasks.register<net.darkhax.curseforgegradle.TaskPublishCurseForge>("publishCurseforge") {
 	group = "publishing"
 	description = "Uploads this version's jar to CurseForge."
-	dependsOn(tasks.remapJar)
+	if (!publishedArtifact.isPresent) dependsOn(tasks.remapJar)
 
 	apiToken = System.getenv("CURSEFORGE_TOKEN") ?: ""
 	debugMode = System.getenv("CURSEFORGE_DRY_RUN") == "true"
@@ -219,7 +249,7 @@ tasks.register<net.darkhax.curseforgegradle.TaskPublishCurseForge>("publishCurse
 	// property() resolves against the task, not the project
 	val mainFile = upload(
 		project.property("mod.curseforge_id") as String,
-		tasks.remapJar.flatMap { it.archiveFile }
+		uploadJar
 	)
 	mainFile.displayName = "Battle Music $modVersion ($mcVersion, $loader)"
 	mainFile.releaseType = "release"

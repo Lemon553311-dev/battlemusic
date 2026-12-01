@@ -14,6 +14,7 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -113,11 +114,13 @@ class BattleMusicConfigTest {
 		c.detectionRadius = 33.0D;
 		c.aggroMobCount = 7;
 		c.enabled = false;
+		c.seekMode = true;
 		c.debug = true;
 		c.extraBossIds = new ArrayList<>(Arrays.asList("mydim:big"));
 		BattleMusicConfig.SongSetting s = new BattleMusicConfig.SongSetting();
 		s.volume = 1.5D;
 		s.startSeconds = 12.5D;
+		s.seekSeconds = 42.5D;
 		s.weight = 10.0D;
 		c.songSettings.put("Heavy Battle/boss.ogg", s);
 		c.save();
@@ -126,13 +129,30 @@ class BattleMusicConfigTest {
 		assertEquals(33.0D, loaded.detectionRadius);
 		assertEquals(7, loaded.aggroMobCount);
 		assertFalse(loaded.enabled);
+		assertTrue(loaded.seekMode);
 		assertTrue(loaded.debug);
 		assertEquals(Arrays.asList("mydim:big"), loaded.extraBossIds);
 		BattleMusicConfig.SongSetting ls = loaded.songSettings.get("Heavy Battle/boss.ogg");
 		assertNotNull(ls);
 		assertEquals(1.5D, ls.volume);
 		assertEquals(12.5D, ls.startSeconds);
+		assertEquals(42.5D, ls.seekSeconds.doubleValue());
 		assertEquals(10.0D, ls.weight);
+	}
+
+	@Test
+	void oldSongSettingsKeepHeavyPlaylistAndStartOffset() throws Exception {
+		Path dir = temp.resolve("config");
+		Files.createDirectories(dir);
+		Files.write(dir.resolve("battlemusic.json"),
+				"{\"songSettings\":{\"Regular Battle/old.ogg\":{\"startSeconds\":12.5}}}"
+						.getBytes(StandardCharsets.UTF_8));
+
+		BattleMusicConfig loaded = BattleMusicConfig.load();
+		BattleMusicConfig.SongSetting song = loaded.songSettings.get("Regular Battle/old.ogg");
+		assertFalse(loaded.seekMode);
+		assertNull(song.seekSeconds);
+		assertEquals(12.5D, song.startSeconds);
 	}
 
 	@Test
@@ -152,12 +172,15 @@ class BattleMusicConfigTest {
 	}
 
 	@Test
-	void loadCorruptFile_fallsBackToDefaults() throws Exception {
+	void loadCorruptFile_fallsBackToDefaultsWithoutOverwritingFile() throws Exception {
 		Path dir = temp.resolve("config");
 		Files.createDirectories(dir);
-		Files.write(dir.resolve("battlemusic.json"), "this is not json{{".getBytes(StandardCharsets.UTF_8));
+		Path file = dir.resolve("battlemusic.json");
+		String original = "{\"aggroMobCount\": 12,";
+		Files.write(file, original.getBytes(StandardCharsets.UTF_8));
 		BattleMusicConfig loaded = BattleMusicConfig.load();
 		assertNotNull(loaded);
 		assertEquals(25.0D, loaded.detectionRadius);
+		assertEquals(original, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
 	}
 }

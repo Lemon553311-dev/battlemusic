@@ -1,0 +1,82 @@
+name: Minecraft Client Tests
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: minecraft-client-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: targets
+        run: echo "matrix=$(python3 .github/scripts/client-test.py --matrix)" >> "$GITHUB_OUTPUT"
+
+  client:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Java toolchains
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+            25
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/fabric-loom/assets
+            caches/neoformruntime/assets
+
+      - name: Cache Minecraft assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/fabric-loom/assets
+            ~/.gradle/caches/neoformruntime/assets
+          key: minecraft-client-assets-${{ matrix.target }}
+
+      - name: Install virtual display and software OpenGL
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libflite1
+          if [[ "$TARGET" == 26.3-* ]]; then
+            sudo apt-get install -y libegl1 libegl-mesa0 mesa-vulkan-drivers
+          fi
+
+      - name: Run Battle Music in Minecraft
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/client-test.py "$TARGET"
+
+      - name: Upload client and server logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: client-test-logs-${{ matrix.target }}
+          path: |
+            build/client-tests/*/*/client/logs/
+            build/client-tests/*/*/client/crash-reports/
+            build/client-tests/*/*/server/console.log

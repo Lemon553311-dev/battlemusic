@@ -30,6 +30,7 @@ import net.neoforged.neoforge.event.TickEvent;
 *///?}
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 //? if >=26.1 {
 /*import net.minecraft.client.gui.GuiGraphicsExtractor;
 *///?} elif >=1.20 {
@@ -85,8 +86,8 @@ public final class LastTotemFeature {
 
 	private final BattleMusicConfig config;
 
-	// last sampled total totem count (-1 = not sampled yet)
-	private int lastTotemCount = -1;
+	private LocalPlayer sampledPlayer;
+	private ClientLevel sampledWorld;
 
 	// damage-gated edge detector (pure logic, unit-tested): a real totem pop
 	// is always caused by damage (hurtTime rising edge), so a 2 -> 1 drop
@@ -139,29 +140,20 @@ public final class LastTotemFeature {
 	}
 
 	private void onClientTick(Minecraft client) {
-		if (config == null || !config.enabled || !config.lastTotemEnabled) {
-			lastTotemCount = -1;
-			edge.reset();
-			return;
-		}
 		LocalPlayer player = client.player;
-		if (player == null || client.level == null) {
-			lastTotemCount = -1;
+		ClientLevel world = client.level;
+		if (config == null || !config.enabled || !config.lastTotemEnabled || world == null) {
+			player = null;
+		}
+		if (player != sampledPlayer || world != sampledWorld) {
+			sampledPlayer = player;
+			sampledWorld = world;
 			edge.reset();
-			return;
+			animActive = false;
 		}
-
-		int count = countTotems(player);
-		if (lastTotemCount < 0) {
-			// first sample: baseline only
-			lastTotemCount = count;
-			edge.update(player.hurtTime, count);
-			return;
-		}
-		lastTotemCount = count;
 
 		// hurtTime is a plain LivingEntity field on every version, no gate needed
-		if (edge.update(player.hurtTime, count)) {
+		if (player != null && edge.update(player.hurtTime, countTotems(player))) {
 			trigger(client);
 		}
 	}

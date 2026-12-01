@@ -1,0 +1,277 @@
+package me.lemon553311.battlemusic.clienttest;
+
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/** Bindings to the mod and the named Minecraft APIs shared by development launches. */
+final class RunningClient {
+	private static final Class<?>[] NO_ARGUMENTS = {};
+	private final Class<?> mod;
+	private final Object minecraft;
+	private final boolean screensOnGui;
+	private final Class<?> screenClass;
+	private final Method execute;
+
+	private RunningClient(Class<?> mod, Class<?> clientType, Object minecraft) throws Exception {
+		this.mod = mod;
+		this.minecraft = minecraft;
+		screenClass = type("net.minecraft.client.gui.screens.Screen");
+		screensOnGui = usesGuiScreens(clientType, screenClass);
+		execute = clientType.getMethod("execute", Runnable.class);
+	}
+
+	static RunningClient awaitStartup(Instrumentation instrumentation) throws Exception {
+		long deadline = deadline(150);
+		while (System.nanoTime() < deadline) {
+			for (Class<?> mod : instrumentation.getAllLoadedClasses()) {
+				if (!mod.getName().equals("me.lemon553311.battlemusic.BattleMusicClient")) continue;
+				if (invoke(mod.getMethod("config"), null) == null) continue;
+				Class<?> minecraft = Class.forName("net.minecraft.client.Minecraft", false, mod.getClassLoader());
+				Object instance = invoke(minecraft.getMethod("getInstance"), null);
+				if (instance != null) {
+					RunningClient client = new RunningClient(mod, minecraft, instance);
+					client.await("the resource loading overlay to clear", 120,
+							() -> client.screen() != null && client.overlay() == null);
+					return client;
+				}
+			}
+			Thread.sleep(100);
+		}
+		throw new AssertionError("Minecraft and the Battle Music client entrypoint failed to load");
+	}
+
+	void connect(int port) throws Exception {
+		onClient(() -> {
+			Class<?> clientClass = type("net.minecraft.client.Minecraft");
+			Class<?> connectScreen = type("net.minecraft.client.gui.screens.ConnectScreen");
+			Object parent = screen();
+			// 1.16.5 opens a connection when its ConnectScreen is constructed.
+			try {
+				Constructor<?> legacy = connectScreen.getConstructor(screenClass, clientClass, String.class, int.class);
+				Object screen = legacy.newInstance(parent, minecraft, "127.0.0.1", port);
+				setScreen(screen);
+				return null;
+			} catch (NoSuchMethodException newerClient) {
+				// Later clients expose a static connect method.
+			}
+
+			Class<?> addressClass = type("net.minecraft.client.multiplayer.resolver.ServerAddress");
+			Class<?> dataClass = type("net.minecraft.client.multiplayer.ServerData");
+			String ip = "127.0.0.1:" + port;
+			Object address = invoke(addressClass.getMethod("parseString", String.class), null, ip);
+			Object data = serverData(dataClass, ip);
+			Class<?>[] required = {screenClass, clientClass, addressClass, dataClass};
+			for (Method method : connectScreen.getMethods()) {
+				if (!method.getName().equals("startConnecting")) continue;
+				Class<?>[] parameters = method.getParameterTypes();
+				if (!Arrays.equals(Arrays.copyOf(parameters, required.length), required)) continue;
+				Object[] arguments = Arrays.copyOf(new Object[] {parent, minecraft, address, data}, parameters.length);
+				for (int index = required.length; index < arguments.length; index++) {
+					if (parameters[index] == boolean.class) arguments[index] = false;
+				}
+				invoke(method, null, arguments);
+				return null;
+			}
+			throw new AssertionError("This client did not expose a compatible connection screen");
+		});
+		await("the player to join the local Minecraft server", 60, () -> player() != null);
+	}
+
+	private static boolean usesGuiScreens(Class<?> clientType, Class<?> screenClass) {
+		try {
+			clientType.getMethod("setScreen", screenClass);
+			return false;
+		} catch (NoSuchMethodException newerClient) {
+			// Minecraft 26.2 moved the current screen and loading overlay to Gui.
+			return true;
+		}
+	}
+
+	private Object screen() throws Exception {
+		if (!screensOnGui) return read(minecraft, "screen");
+		Object gui = read(minecraft, "gui");
+		return gui == null ? null : call(gui, "screen");
+	}
+
+	private Object overlay() throws Exception {
+		return screensOnGui ? call(read(minecraft, "gui"), "overlay") : call(minecraft, "getOverlay");
+	}
+
+	private void setScreen(Object screen) throws Exception {
+		Object screens = screensOnGui ? read(minecraft, "gui") : minecraft;
+		call(screens, "setScreen", new Class<?>[] {screenClass}, screen);
+	}
+
+	private Object serverData(Class<?> dataClass, String ip) throws Exception {
+		try {
+			return dataClass.getConstructor(String.class, String.class, boolean.class)
+					.newInstance("Battle Music tests", ip, false);
+		} catch (NoSuchMethodException newerClient) {
+			Class<?> serverType = type("net.minecraft.client.multiplayer.ServerData$Type");
+			return dataClass.getConstructor(String.class, String.class, serverType)
+					.newInstance("Battle Music tests", ip, serverType.getField("OTHER").get(null));
+		}
+	}
+
+	void await(String description, int seconds, Check<Boolean> condition) throws Exception {
+		long deadline = deadline(seconds);
+		do {
+			try {
+				if (onClient(condition)) return;
+			} catch (TimeoutException discarded) {
+				// Changing worlds can discard a queued observation.
+			}
+			Thread.sleep(50);
+		} while (System.nanoTime() < deadline);
+		throw new AssertionError("Timed out waiting for " + description);
+	}
+
+	<T> T onClient(Check<T> check) throws Exception {
+		CompletableFuture<T> result = new CompletableFuture<>();
+		invoke(execute, minecraft, (Runnable) () -> {
+			try {
+				result.complete(check.run());
+			} catch (Throwable failure) {
+				result.completeExceptionally(failure);
+			}
+		});
+		return result.get(15, TimeUnit.SECONDS);
+	}
+
+	Object player() throws Exception {
+		return read(minecraft, "player");
+	}
+
+	long ticks() throws Exception {
+		return ((Number) read(player(), "tickCount")).longValue();
+	}
+
+	Object config() throws Exception {
+		return invoke(mod.getMethod("config"), null);
+	}
+
+	Object[] channels() throws Exception {
+		Object state = invoke(mod.getMethod("stateMachine"), null);
+		return new Object[] {read(state, "regularChannel"), read(state, "heavyChannel")};
+	}
+
+	List<Object> livingEntities(String simpleName) throws Exception {
+		Object player = player();
+		Object level = read(minecraft, "level");
+		Object box = call(call(player, "getBoundingBox"), "inflate", new Class<?>[] {double.class}, 40.0);
+		List<?> nearby = (List<?>) call(level, "getEntities",
+				new Class<?>[] {type("net.minecraft.world.entity.Entity"), box.getClass()}, player, box);
+		List<Object> matching = new ArrayList<>();
+		for (Object candidate : nearby) {
+			if (candidate.getClass().getSimpleName().equals(simpleName) && (Boolean) call(candidate, "isAlive")) {
+				matching.add(candidate);
+			}
+		}
+		return matching;
+	}
+
+	void saveToggle(String label, boolean oldValue, boolean newValue) throws Exception {
+		Class<?> factory = type("me.lemon553311.battlemusic.config.ClothConfigScreen");
+		Object screen = invoke(factory.getMethod("build", screenClass), null, (Object) null);
+		setScreen(screen);
+
+		Map<?, ?> categories = (Map<?, ?>) call(screen, "getCategorizedEntries");
+		for (Object category : categories.values()) {
+			for (Object entry : (List<?>) category) {
+				Object fieldName = call(entry, "getFieldName");
+				if (!label.equals(call(fieldName, "getString"))) continue;
+				require(Boolean.valueOf(oldValue).equals(call(entry, "getValue")), "Unexpected initial value for " + label);
+				Object button = read(entry, "buttonWidget");
+				press(button);
+				require(Boolean.valueOf(newValue).equals(call(entry, "getValue")), "The " + label + " widget did not change");
+				call(screen, "saveAll", new Class<?>[] {boolean.class}, true);
+				return;
+			}
+		}
+		throw new AssertionError("The settings screen has no " + label + " entry");
+	}
+
+	private void press(Object button) throws Exception {
+		Method press;
+		try {
+			press = button.getClass().getMethod("onPress");
+		} catch (NoSuchMethodException unavailable) {
+			// Newer input APIs pass an input event to Button.onPress. Its callback
+			// still receives the button, which is all a Cloth Config toggle needs.
+			Object handler = read(button, "onPress");
+			Class<?> buttonType = type("net.minecraft.client.gui.components.Button");
+			Class<?> handlerType = type("net.minecraft.client.gui.components.Button$OnPress");
+			invoke(handlerType.getMethod("onPress", buttonType), handler, button);
+			return;
+		}
+		invoke(press, button);
+	}
+
+	boolean savedSetting(String field) throws Exception {
+		Object reloaded = invoke(config().getClass().getMethod("load"), null);
+		return (Boolean) read(reloaded, field);
+	}
+
+	private Class<?> type(String name) throws ClassNotFoundException {
+		return Class.forName(name, false, mod.getClassLoader());
+	}
+
+	static Object read(Object object, String name) throws Exception {
+		return field(object, name).get(object);
+	}
+
+	static Field field(Object object, String name) throws NoSuchFieldException {
+		for (Class<?> type = object.getClass(); type != null; type = type.getSuperclass()) {
+			try {
+				Field field = type.getDeclaredField(name);
+				field.setAccessible(true);
+				return field;
+			} catch (NoSuchFieldException missing) {
+				// Search the superclass for public game APIs implemented by a base class.
+			}
+		}
+		throw new NoSuchFieldException(object.getClass().getName() + "." + name);
+	}
+
+	static Object call(Object object, String name) throws Exception {
+		return call(object, name, NO_ARGUMENTS);
+	}
+
+	static Object call(Object object, String name, Class<?>[] parameters, Object... args) throws Exception {
+		return invoke(object.getClass().getMethod(name, parameters), object, args);
+	}
+
+	static Object invoke(Method method, Object object, Object... args) throws Exception {
+		try {
+			method.setAccessible(true);
+			return method.invoke(object, args);
+		} catch (InvocationTargetException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof Error) throw (Error) cause;
+			if (cause instanceof Exception) throw (Exception) cause;
+			throw e;
+		}
+	}
+
+	static void require(boolean passed, String message) {
+		if (!passed) throw new AssertionError(message);
+	}
+
+	private static long deadline(int seconds) {
+		return System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+	}
+
+	interface Check<T> {
+		T run() throws Exception;
+	}
+}

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,6 +203,16 @@ class MusicLibraryTest {
 	}
 
 	@Test
+	void rescanIfChangedRetriesRejectedFileEditedInPlace() throws Exception {
+		Path track = writeTrack(MusicLibrary.REGULAR_DIR, "fixed.ogg");
+		library.rescan();
+		MusicLibrary.markUnplayable(track);
+		Files.write(track, new byte[]{1, 2, 3, 4});
+		assertTrue(library.rescanIfChanged());
+		assertEquals(track, library.pickRegular());
+	}
+
+	@Test
 	void listOgg_caseInsensitiveAndIgnoresOtherFiles() throws Exception {
 		writeTrack(MusicLibrary.REGULAR_DIR, "upper.OGG");
 		writeTrack(MusicLibrary.REGULAR_DIR, "song.mp3");
@@ -219,5 +230,32 @@ class MusicLibraryTest {
 	void keyFor_usesFolderAndFileName() throws Exception {
 		Path track = writeTrack(MusicLibrary.HEAVY_DIR, "boss.ogg");
 		assertEquals("Heavy Battle/boss.ogg", library.keyFor(track));
+	}
+
+	@Test
+	void seekPoolCombinesConfiguredSongsFromBothFolders() throws Exception {
+		Path regular = writeTrack(MusicLibrary.REGULAR_DIR, "theme.ogg");
+		Path heavy = writeTrack(MusicLibrary.HEAVY_DIR, "theme.ogg");
+		Path disabled = writeTrack(MusicLibrary.REGULAR_DIR, "disabled.ogg");
+		Path unconfigured = writeTrack(MusicLibrary.HEAVY_DIR, "unconfigured.ogg");
+		setWeight(library.keyFor(regular), 50.0);
+		setWeight(library.keyFor(heavy), 50.0);
+		setWeight(library.keyFor(disabled), 0.0);
+		BattleMusicClient.config().songSettings.get(library.keyFor(regular)).seekSeconds = 10.0;
+		BattleMusicClient.config().songSettings.get(library.keyFor(heavy)).seekSeconds = 20.0;
+		BattleMusicClient.config().songSettings.get(library.keyFor(disabled)).seekSeconds = 30.0;
+		library.rescan();
+
+		Map<Path, Double> points = library.seekPoints();
+		assertEquals(2, points.size());
+		assertEquals(10.0, points.get(regular).doubleValue());
+		assertEquals(20.0, points.get(heavy).doubleValue());
+		assertFalse(points.containsKey(disabled));
+		assertFalse(points.containsKey(unconfigured));
+
+		// A failed track can be skipped for this encounter without changing the settings.
+		points.remove(regular);
+		assertEquals(heavy, library.pickSeek(points));
+		assertTrue(library.seekPoints().containsKey(regular));
 	}
 }

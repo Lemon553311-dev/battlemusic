@@ -36,8 +36,8 @@ public class BossDetector {
 	// Normalized entity ids, e.g. "minecraft:elder_guardian".
 	private final Set<String> extraBossIds = new HashSet<>();
 
-	// bosses don't move ~48 blocks in 500ms; cache the answer for a short window.
-	// reaction delay is at most 0.5s, shorter than the music fade-in anyway.
+	// Cache the entity survey for half a second. Recheck a known boss's
+	// liveness and distance on each tick so its death takes effect immediately.
 	private static final long CHECK_INTERVAL_TICKS = 10L;
 
 	// tough single mobs the normal "5 mobs" rule misses, matched by registry id
@@ -47,7 +47,7 @@ public class BossDetector {
 			"minecraft:evoker",
 			"minecraft:piglin_brute"));
 	private long lastCheckTick = Long.MIN_VALUE;
-	private boolean lastResult = false;
+	private Entity lastBoss;
 
 	public BossDetector(BattleMusicConfig config) {
 		this.config = config;
@@ -55,6 +55,7 @@ public class BossDetector {
 	}
 
 	public void refreshExtraIds() {
+		clear();
 		extraBossIds.clear();
 		for (String id : config.extraBossIds) {
 			if (id == null) continue;
@@ -67,22 +68,24 @@ public class BossDetector {
 
 	public void clear() {
 		lastCheckTick = Long.MIN_VALUE;
-		lastResult = false;
+		lastBoss = null;
 	}
 
 	// now is a monotonic client-tick counter, NOT world.getGameTime() - a frozen
 	// getGameTime() on time-locked servers pinned the throttle forever
 	public boolean anyBossNearby(LocalPlayer player, ClientLevel world, long now) {
 		if (player == null || world == null) return false;
+		double r = config.bossRadius;
+		double rSq = r * r;
 		if (lastCheckTick != Long.MIN_VALUE && now >= lastCheckTick && now - lastCheckTick < CHECK_INTERVAL_TICKS) {
-			return lastResult;
+			if (lastBoss == null) return false;
+			if (lastBoss.isAlive() && world.getEntity(lastBoss.getId()) == lastBoss
+					&& lastBoss.distanceToSqr(player) <= rSq) return true;
 		}
 		lastCheckTick = now;
-		double r = config.bossRadius;
 		AABB area = player.getBoundingBox().inflate(r);
-		double rSq = r * r;
 		for (Entity e : world.getEntities(player, area)) {
-			if (e.distanceToSqr(player) > rSq) continue;
+			if (!e.isAlive() || e.distanceToSqr(player) > rSq) continue;
 			if (isBoss(e)) {
 				BattleMusicClient.debug("Boss detected: {} (~{} blocks)",
 						//? if >=1.19.3 {
@@ -91,11 +94,11 @@ public class BossDetector {
 						/*Registry.ENTITY_TYPE.getKey(e.getType()),
 						*///?}
 						String.format(Locale.ROOT, "%.1f", Math.sqrt(e.distanceToSqr(player))));
-				lastResult = true;
+				lastBoss = e;
 				return true;
 			}
 		}
-		lastResult = false;
+		lastBoss = null;
 		return false;
 	}
 

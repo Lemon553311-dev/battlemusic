@@ -10,6 +10,10 @@ public class Entity {
 	public double x;
 	public double y;
 	public double z;
+	public double xo;
+	public double yo;
+	public double zo;
+	public int tickCount;
 	private boolean alive = true;
 	private EntityType<?> type;
 	public Vec3 deltaMovement = new Vec3(0.0D, 0.0D, 0.0D);

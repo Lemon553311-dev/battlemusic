@@ -124,7 +124,8 @@ public class AggroTracker {
 				if (mob.distanceToSqr(player) <= radiusSq) mobs.add(mob);
 			} else if (config.rangedAttacksCountAsEngagement && e instanceof Projectile) {
 				Projectile proj = (Projectile) e;
-				if (proj.distanceToSqr(player) <= PROJECTILE_ENGAGE_NEAR_SQ) {
+				if (proj.distanceToSqr(player) <= PROJECTILE_ENGAGE_NEAR_SQ
+						&& ProjectileThreat.isApproaching(proj, player)) {
 					Entity owner = proj.getOwner();
 					if (owner instanceof Mob) {
 						Mob ownerMob = (Mob) owner;

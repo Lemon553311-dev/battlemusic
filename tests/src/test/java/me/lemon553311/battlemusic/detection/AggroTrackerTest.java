@@ -143,10 +143,15 @@ class AggroTrackerTest {
 		TestMobs.HostileMob archer = hostileAt(10.0D); // still, not swinging
 		Projectile arrow = new Projectile();
 		arrow.setPos(5.0D, 0.0D, 0.0D);
+		arrow.deltaMovement = new Vec3(-1.0D, 0.0D, 0.0D);
 		arrow.setOwner(archer);
 		world.addEntity(arrow);
 		tracker.update(player, world, 1);
 		assertEquals(1, tracker.getAggroCount());
+		arrow.tickCount = 200;
+		arrow.xo = arrow.getX(); // earlier clients can retain velocity after a block hit
+		tracker.update(player, world, 200);
+		assertEquals(0, tracker.getAggroCount());
 	}
 
 	@Test
@@ -155,6 +160,7 @@ class AggroTrackerTest {
 		TestMobs.HostileMob archer = hostileAt(10.0D);
 		Projectile arrow = new Projectile();
 		arrow.setPos(5.0D, 0.0D, 0.0D);
+		arrow.deltaMovement = new Vec3(-1.0D, 0.0D, 0.0D);
 		arrow.setOwner(archer);
 		world.addEntity(arrow);
 		tracker.update(player, world, 1);
