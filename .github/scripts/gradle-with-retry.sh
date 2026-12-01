@@ -16,6 +16,7 @@ if ! grep -Eq \
   -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
   -e '^[[:space:]>]*Could not (download |get resource |GET |HEAD )' \
   -e 'net\.fabricmc\.loom\.util\.download\.DownloadException: Failed to download' \
+  -e '^Exception in thread "main" java\.net\.(SocketException: Connection reset|SocketTimeoutException:)' \
   "$build_log"; then
   exit "$build_status"
 fi

@@ -80,6 +80,7 @@ def run_client(target):
     (server / "eula.txt").write_text("eula=true\n")
     (server / "server.properties").write_text(
         f"server-ip=127.0.0.1\nserver-port={port}\nonline-mode=false\n"
+        "white-list=false\nenforce-whitelist=false\npause-when-empty-seconds=-1\n"
         "enforce-secure-profile=false\nview-distance=4\nsimulation-distance=4\n"
         "spawn-protection=0\nlevel-type=flat\nlevel-seed=42\n"
     )
