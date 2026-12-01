@@ -56,6 +56,10 @@ dependencies {
 	}
 }
 
+if (providers.gradleProperty("battleMusicClientTest").isPresent) {
+	apply(from = rootProject.file("gradle/client-tests.gradle"))
+}
+
 tasks {
 	processResources {
 		val props = mapOf(

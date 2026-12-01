@@ -53,6 +53,10 @@ dependencies {
 	implementation("me.shedaniel.cloth:cloth-config-neoforge:${property("deps.cloth_config")}")
 }
 
+if (providers.gradleProperty("battleMusicClientTest").isPresent) {
+	apply(from = rootProject.file("gradle/client-tests.gradle"))
+}
+
 tasks {
 	processResources {
 		val props = mapOf(

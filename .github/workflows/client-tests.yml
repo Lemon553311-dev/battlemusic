@@ -8,17 +8,31 @@ permissions:
   contents: read
 
 jobs:
-  fabric-client:
+  targets:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: targets
+        run: echo "matrix=$(python3 .github/scripts/client-test.py --matrix)" >> "$GITHUB_OUTPUT"
+
+  client:
+    needs: targets
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Java
+      - name: Set up Java toolchains
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: |
+            17
             21
             25
 
@@ -26,32 +40,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-          gradle-home-cache-excludes: caches/fabric-loom/assets
-
-      - name: Cache Minecraft 1.21.8 assets
-        uses: actions/cache@v5
-        with:
-          path: ~/.gradle/caches/fabric-loom/assets
-          key: minecraft-client-assets-1.21.8
 
       - name: Install virtual display and software OpenGL
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri
 
-      - name: Run Battle Music in Fabric 1.21.8
+      - name: Run Battle Music in Minecraft
         env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          ALSOFT_DRIVERS: "null"
-        run: >-
-          xvfb-run -a -s '-screen 0 1280x720x24'
-          bash .github/scripts/gradle-with-retry.sh :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon
+          TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/client-test.py "$TARGET"
 
-      - name: Upload client logs on failure
+      - name: Upload client and server logs on failure
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: fabric-client-test-logs
+          name: client-test-logs-${{ matrix.target }}
           path: |
-            versions/1.21.8-fabric/build/run/clientGameTest/logs/
-            versions/1.21.8-fabric/build/run/clientGameTest/crash-reports/
+            build/client-tests/*/*/client/logs/
+            build/client-tests/*/*/client/crash-reports/
+            build/client-tests/*/*/server/console.log
