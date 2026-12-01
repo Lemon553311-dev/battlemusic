@@ -13,13 +13,29 @@ repositories {
 	mavenCentral()
 }
 
+val lwjglVersion = "3.3.3"
+val osName = providers.systemProperty("os.name").get().lowercase()
+val architecture = providers.systemProperty("os.arch").get().lowercase()
+val arm64 = architecture in setOf("aarch64", "arm64")
+val lwjglNatives = when {
+	osName.startsWith("windows") && arm64 -> "natives-windows-arm64"
+	osName.startsWith("windows") && architecture == "x86" -> "natives-windows-x86"
+	osName.startsWith("windows") -> "natives-windows"
+	osName.startsWith("mac") && arm64 -> "natives-macos-arm64"
+	osName.startsWith("mac") -> "natives-macos"
+	osName.startsWith("linux") && arm64 -> "natives-linux-arm64"
+	osName.startsWith("linux") && architecture.startsWith("arm") -> "natives-linux-arm32"
+	osName.startsWith("linux") -> "natives-linux"
+	else -> error("No LWJGL natives configured for $osName ($architecture)")
+}
+
 dependencies {
 	// BattleMusicConfig is Gson-based.
 	implementation("com.google.code.gson:gson:2.10.1")
-	// MusicChannel imports LWJGL (STB Vorbis) types. Compile-time only: the
-	// suites never start playback, so no natives are loaded.
-	compileOnly("org.lwjgl:lwjgl:3.3.3")
-	compileOnly("org.lwjgl:lwjgl-stb:3.3.3")
+	implementation("org.lwjgl:lwjgl:$lwjglVersion")
+	implementation("org.lwjgl:lwjgl-stb:$lwjglVersion")
+	testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:$lwjglNatives")
+	testRuntimeOnly("org.lwjgl:lwjgl-stb:$lwjglVersion:$lwjglNatives")
 	testImplementation("org.junit.jupiter:junit-jupiter-api:5.10.5")
 	testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.5")
 	// Gradle's test workers need the launcher on the runtime classpath.
@@ -44,7 +60,8 @@ val copyProdSlice = tasks.register<Copy>("copyProdSlice") {
 			"me/lemon553311/battlemusic/detection/HostileStateSignals.java",
 			"me/lemon553311/battlemusic/detection/PlayerDamageTracker.java",
 			"me/lemon553311/battlemusic/detection/ProjectileThreat.java",
-			"me/lemon553311/battlemusic/lasttotem/TotemEdgeDetector.java"
+			"me/lemon553311/battlemusic/lasttotem/TotemEdgeDetector.java",
+			"me/lemon553311/battlemusic/state/BattleStateMachine.java"
 		)
 	}
 	into(prodSlice)
@@ -60,6 +77,10 @@ sourceSets {
 			srcDir("src/stubs/java")
 			srcDir(prodSlice)
 		}
+	}
+	test {
+		java.srcDir("src/fixtures/java")
+		resources.srcDir("src/fixtures/resources")
 	}
 }
 

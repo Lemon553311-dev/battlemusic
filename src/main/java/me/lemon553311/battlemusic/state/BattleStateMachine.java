@@ -1,7 +1,6 @@
 package me.lemon553311.battlemusic.state;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
-import me.lemon553311.battlemusic.lastheart.LastHeartFeature;
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
@@ -10,20 +9,14 @@ import me.lemon553311.battlemusic.detection.AggroTracker;
 import me.lemon553311.battlemusic.detection.BossDetector;
 import me.lemon553311.battlemusic.detection.PlayerDamageTracker;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-//? if >=1.19 {
-import net.minecraft.network.chat.Component;
-//?} else {
-/*import net.minecraft.network.chat.TextComponent;
-*///?}
-import net.minecraft.sounds.SoundSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 /**
  *
@@ -52,6 +45,7 @@ public class BattleStateMachine {
 
 	private final MusicChannel regularChannel;
 	private final MusicChannel heavyChannel;
+	private final LongSupplier nanoTime;
 
 	// The battle phase controls track selection. The active channel can
 	// keep playing while a replacement opens on the other channel.
@@ -94,35 +88,38 @@ public class BattleStateMachine {
 	private long clientTick = 0L;
 
 	public BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library) {
+		this(config, engine, library, System::nanoTime,
+				new MusicChannel(engine, "regular"), new MusicChannel(engine, "heavy"));
+	}
+
+	BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library,
+			LongSupplier nanoTime, MusicChannel regularChannel, MusicChannel heavyChannel) {
 		this.config = config;
 		this.engine = engine;
 		this.library = library;
 		this.aggro = new AggroTracker(config);
 		this.bosses = new BossDetector(config);
 		this.damage = new PlayerDamageTracker(config);
-		this.regularChannel = new MusicChannel(engine, "regular");
-		this.heavyChannel = new MusicChannel(engine, "heavy");
+		this.nanoTime = nanoTime;
+		this.regularChannel = regularChannel;
+		this.heavyChannel = heavyChannel;
 	}
 
-	public void onClientTick(Minecraft client) {
+	public void onClientTick(LocalPlayer player, ClientLevel world, boolean clientPaused,
+			float musicVolume, Runnable stopVanillaMusic) {
 		double dt = computeDeltaSeconds();
 
 		if (!engine.isReady()) return;
 
-		float mcVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
-				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
-		regularChannel.setOutputVolume(mcVolume);
-		heavyChannel.setOutputVolume(mcVolume);
-
-		LocalPlayer player = client.player;
-		ClientLevel world = client.level;
+		regularChannel.setOutputVolume(musicVolume);
+		heavyChannel.setOutputVolume(musicVolume);
 		if (lastPlayer != player || lastWorld != world) {
 			if (lastPlayer != null || lastWorld != null) clearCombat();
 			lastPlayer = player;
 			lastWorld = world;
 		}
 
-		boolean paused = config.enabled && player != null && world != null && client.isPaused();
+		boolean paused = config.enabled && player != null && world != null && clientPaused;
 		regularChannel.setPaused(paused);
 		heavyChannel.setPaused(paused);
 		if (!config.enabled || player == null || world == null) {
@@ -149,7 +146,7 @@ public class BattleStateMachine {
 				}
 			}
 			tickChannels(dt);
-			suppressVanillaMusic(client);
+			suppressVanillaMusic(stopVanillaMusic);
 			return;
 		}
 		if (playerWasDead) {
@@ -232,13 +229,12 @@ public class BattleStateMachine {
 
 		if (battleActive) tickPlayback(player);
 		tickChannels(dt);
-		suppressVanillaMusic(client);
+		suppressVanillaMusic(stopVanillaMusic);
 	}
 
-	private void suppressVanillaMusic(Minecraft client) {
-		// verified present on 26.3 too (same method on the non-obfuscated client)
+	private void suppressVanillaMusic(Runnable stopVanillaMusic) {
 		if (regularChannel.isAudible() || heavyChannel.isAudible()) {
-			client.getMusicManager().stopPlaying();
+			stopVanillaMusic.run();
 		}
 	}
 
@@ -334,7 +330,7 @@ public class BattleStateMachine {
 		if (track == null) {
 			if (seekMode && !emptySeekNoticeShown) {
 				emptySeekNoticeShown = true;
-				showProblem(player, "No playable Seek Mode songs. In Songs, set Heavy starts at and a positive "
+				BattleMusicClient.showPlaybackProblem(player, "No playable Seek Mode songs. In Songs, set Heavy starts at and a positive "
 						+ "Frequency for an Ogg Vorbis track.");
 			}
 			nextTrackAttemptTick = clientTick + LIBRARY_RETRY_TICKS;
@@ -375,21 +371,10 @@ public class BattleStateMachine {
 		nextProblemNoticeTick = clientTick + PROBLEM_NOTICE_TICKS;
 		String file = track.getFileName().toString();
 		if (invalidSeekPoint) {
-			showProblem(player, file + " has an invalid Heavy starts at timestamp. Use a point inside the song.");
+			BattleMusicClient.showPlaybackProblem(player, file + " has an invalid Heavy starts at timestamp. Use a point inside the song.");
 		} else {
-			showProblem(player, "Could not play " + file + ". Check that it is Ogg Vorbis and see the game log.");
+			BattleMusicClient.showPlaybackProblem(player, "Could not play " + file + ". Check that it is Ogg Vorbis and see the game log.");
 		}
-	}
-
-	private void showProblem(LocalPlayer player, String message) {
-		String text = "[Battle Music] " + message;
-		//? if >=26.1 {
-		/*player.sendSystemMessage(Component.literal(text));
-		*///?} else if >=1.19 {
-		player.displayClientMessage(Component.literal(text), false);
-		//?} else {
-		/*player.displayClientMessage(new TextComponent(text), false);
-		*///?}
 	}
 
 	private void delayAfterFailure(Path track) {
@@ -423,8 +408,7 @@ public class BattleStateMachine {
 	private void showLastHeartIfPending() {
 		if (lastHeartPending && phase == Phase.HEAVY) {
 			lastHeartPending = false;
-			LastHeartFeature feature = BattleMusicClient.lastHeart();
-			if (feature != null) feature.onHeavyFromLowHp();
+			BattleMusicClient.onHeavyFromLowHp();
 		}
 	}
 
@@ -442,7 +426,7 @@ public class BattleStateMachine {
 			resumeChannel = activeChannel;
 			resumeFile = activeChannel.getLoaded();
 			resumePhase = playingPhase;
-			resumeStampNanos = System.nanoTime();
+			resumeStampNanos = nanoTime.getAsLong();
 			resumeSeekSeconds = activeChannel.getSeekSeconds();
 			resumeFileVersion = activeChannel.getFileVersion();
 		}
@@ -463,7 +447,7 @@ public class BattleStateMachine {
 			return false;
 		}
 		return (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
-				&& (System.nanoTime() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
+				&& (nanoTime.getAsLong() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
 				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile)
 				&& (resumeSeekSeconds == null || (resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile))
 						&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion)));
@@ -514,7 +498,7 @@ public class BattleStateMachine {
 	}
 
 	private double computeDeltaSeconds() {
-		long now = System.nanoTime();
+		long now = nanoTime.getAsLong();
 		if (lastTickNanos == 0L) {
 			lastTickNanos = now;
 			return 1.0 / 20.0;

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "battlemusic_client_tests",
+  "version": "1.0.0",
+  "name": "Battle Music Client Tests",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "me.lemon553311.battlemusic.testing.BattleMusicClientGameTest"
+    ]
+  },
+  "mixins": ["battlemusic-client-tests.mixins.json"],
+  "depends": {
+    "battlemusic": "*",
+    "fabric-client-gametest-api-v1": "*"
+  }
+}

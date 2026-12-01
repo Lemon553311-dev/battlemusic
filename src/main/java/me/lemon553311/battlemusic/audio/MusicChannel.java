@@ -9,6 +9,7 @@ import org.lwjgl.system.MemoryUtil;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
+import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
@@ -39,6 +40,7 @@ public class MusicChannel {
 
 	private final AudioEngine engine;
 	private final String name;
+	private final LineFactory lineFactory;
 
 	private volatile float currentGain = 0f;  // 0..1, pre-master
 	private volatile float targetGain = 0f;
@@ -160,8 +162,22 @@ public class MusicChannel {
 	}
 
 	public MusicChannel(AudioEngine engine, String name) {
+		this(engine, name, MusicChannel::systemLine);
+	}
+
+	@FunctionalInterface
+	interface LineFactory {
+		SourceDataLine get(DataLine.Info info) throws LineUnavailableException;
+	}
+
+	MusicChannel(AudioEngine engine, String name, LineFactory lineFactory) {
 		this.engine = engine;
 		this.name = name;
+		this.lineFactory = lineFactory;
+	}
+
+	private static SourceDataLine systemLine(DataLine.Info info) throws LineUnavailableException {
+		return (SourceDataLine) AudioSystem.getLine(info);
 	}
 
 	// A nonnegative resume frame takes precedence over the configured start time.
@@ -422,7 +438,7 @@ public class MusicChannel {
 
 			if (!awaitPlayback(current, false)) return;
 			AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false);
-			line = (SourceDataLine) AudioSystem.getLine(new DataLine.Info(SourceDataLine.class, format));
+			line = lineFactory.get(new DataLine.Info(SourceDataLine.class, format));
 			line.open(format, SAMPLES_PER_CHUNK * channels * 2 * 2);
 			if (!attachLine(current, line, cursor)) return;
 			BattleMusicClient.debug("[{}] ready: {} ({} Hz, frame {}, loop={})", name, path.getFileName(),

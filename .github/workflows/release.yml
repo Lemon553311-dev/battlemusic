@@ -68,7 +68,11 @@ jobs:
             17
             21
             25
-          cache: gradle
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -76,7 +80,7 @@ jobs:
       - name: Build ${{ matrix.target }}
         # MOD_VERSION must be gated to tags: github.ref_name on a branch push is
         # the branch name. Empty -> build scripts fall back to mod.version.
-        run: ./gradlew ":${{ matrix.target }}:buildAndCollect" --configure-on-demand --no-daemon
+        run: bash .github/scripts/gradle-with-retry.sh ":${{ matrix.target }}:buildAndCollect" --configure-on-demand --no-daemon
         env:
           MOD_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
 
@@ -115,13 +119,14 @@ jobs:
             17
             21
             25
-          cache: gradle
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Run unit tests
-        run: ./gradlew :tests:test --configure-on-demand --no-daemon
+        run: bash .github/scripts/gradle-with-retry.sh :tests:test --configure-on-demand --no-daemon
 
   # Reuse the exact jars built by the successful matrix jobs.
   publish:
