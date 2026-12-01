@@ -43,7 +43,7 @@ public final class BattleMusicClientGameTest implements FabricClientGameTest {
 		try {
 			verifyBossPlaybackAndDisconnect(context);
 		} catch (IOException e) {
-			throw new AssertionError("Could not install the heavy track fixture", e);
+			throw new AssertionError("Could not install the track fixtures", e);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new AssertionError("Interrupted while waiting for audio cleanup", e);
@@ -59,7 +59,13 @@ public final class BattleMusicClientGameTest implements FabricClientGameTest {
 			check(config != null, "Fabric did not initialize Battle Music");
 			config.bossRadius = BOSS_RADIUS;
 			config.fadeInDurationSeconds = 0;
-			Path heavyTrack = installHeavyTrack(BattleMusicClient.library());
+			MusicLibrary library = BattleMusicClient.library();
+			Path root = library.getRootFolder();
+			// A Regular battle can fall back to a Heavy track if its own pool is empty.
+			installTrack(root.resolve(MusicLibrary.REGULAR_DIR).resolve("regular-test.ogg"));
+			Path heavyTrack = root.resolve(MusicLibrary.HEAVY_DIR).resolve("heavy-test.ogg");
+			installTrack(heavyTrack);
+			library.rescan();
 			ClientPlayConnectionEvents.DISCONNECT.register((handler, minecraft) -> {
 				BattleStateMachineAccessor channels = channels();
 				stoppedOnDisconnect.set(isStopped(channels.getHeavyChannel())
@@ -103,11 +109,14 @@ public final class BattleMusicClientGameTest implements FabricClientGameTest {
 			context.waitFor(client -> seesBoss(client, bossId, true), 200);
 			context.waitFor(client -> {
 				RecordingAudioLine recording = LINES.peek();
-				BattleStateMachineAccessor channels = channels();
-				return recording != null && recording.hasSignal()
-						&& (track.equals(channels.getHeavyChannel().getLoaded())
-						|| track.equals(channels.getRegularChannel().getLoaded()));
+				return recording != null && recording.hasSignal();
 			}, 200);
+			context.runOnClient(client -> {
+				BattleStateMachineAccessor channels = channels();
+				check(track.equals(channels.getHeavyChannel().getLoaded())
+						|| track.equals(channels.getRegularChannel().getLoaded()),
+						"An in-range Wither did not select the Heavy Battle track");
+			});
 			line = LINES.peek();
 			check(line.isOpen(), "Heavy playback closed before disconnect");
 		}
@@ -119,14 +128,11 @@ public final class BattleMusicClientGameTest implements FabricClientGameTest {
 		BattleMusicClient.LOGGER.info("Battle Music client test passed: Wither playback and disconnect");
 	}
 
-	private static Path installHeavyTrack(MusicLibrary library) throws IOException {
-		Path track = library.getRootFolder().resolve(MusicLibrary.HEAVY_DIR).resolve("client-test.ogg");
+	private static void installTrack(Path track) throws IOException {
 		try (InputStream source = BattleMusicClientGameTest.class.getResourceAsStream("/audio-fixtures/mono.ogg")) {
 			check(source != null, "Missing client test audio fixture");
 			Files.copy(source, track);
 		}
-		library.rescan();
-		return track;
 	}
 
 	private static boolean seesBoss(Minecraft client, int bossId, boolean inRange) {

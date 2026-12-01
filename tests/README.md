@@ -32,8 +32,9 @@ The HTML report lives in `tests/build/reports/tests/test/index.html`.
 ## Fabric client smoke test
 
 Pushes and pull requests run the separate test mod in `src/gametest` on Fabric 1.21.8.
-It joins a flat world, moves a Wither into detection range, checks for
-heavy-track PCM, and verifies that disconnect stops and flushes playback.
+It joins a flat world, moves a Wither into detection range, checks that
+the Heavy track produces PCM with both music pools populated, and verifies
+that disconnect stops and flushes playback.
 The GameTest runner closes the client automatically. The same task runs
 locally with a display or under Xvfb on Linux.
 
