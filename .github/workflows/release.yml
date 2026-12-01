@@ -75,8 +75,31 @@ jobs:
       - name: Build ${{ matrix.target }}
         # MOD_VERSION must be gated to tags: github.ref_name on a branch push is
         # the branch name. Empty -> build scripts fall back to mod.version.
-        run: ./gradlew ":${{ matrix.target }}:buildAndCollect" --configure-on-demand --no-daemon
+        shell: bash
+        run: |
+          build=(./gradlew ":${BUILD_TARGET}:buildAndCollect" --configure-on-demand --no-daemon --console=plain)
+          build_log=$(mktemp)
+          trap 'rm -f "$build_log"' EXIT
+
+          if "${build[@]}" 2>&1 | tee "$build_log"; then
+            exit 0
+          else
+            build_status=$?
+          fi
+
+          if ! grep -Eq \
+            -e '^Plugin \[id: .* was not found' \
+            -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
+            -e '^[[:space:]>]*Could not (download |get resource |GET |HEAD )' \
+            "$build_log"; then
+            exit "$build_status"
+          fi
+
+          echo "::warning::Gradle dependency resolution failed. Retrying once in 10 seconds."
+          sleep 10
+          "${build[@]}" --refresh-dependencies
         env:
+          BUILD_TARGET: ${{ matrix.target }}
           MOD_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
 
       - name: Collect jars

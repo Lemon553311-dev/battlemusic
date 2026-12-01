@@ -18,7 +18,7 @@ pluginManagement {
 		// architectury/architectury-loom#328) - and it must never share a script
 		// with the two plugins below: mixing Loom-family plugins in one script
 		// breaks Kotlin DSL accessor generation for every target.
-		id("dev.architectury.loom") version "1.17-SNAPSHOT"
+		id("dev.architectury.loom") version "1.17.494"
 		id("net.fabricmc.fabric-loom") version "1.17.+"   // build.fabric26.gradle.kts only
 		id("net.neoforged.moddev") version "2.0.147"      // build.neoforge26.gradle.kts only
 	}
