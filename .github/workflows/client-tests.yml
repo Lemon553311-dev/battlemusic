@@ -57,9 +57,14 @@ jobs:
           key: minecraft-client-assets-${{ matrix.target }}
 
       - name: Install virtual display and software OpenGL
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl-mesa0 libflite1
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libflite1
+          if [[ "$TARGET" == 26.3-* ]]; then
+            sudo apt-get install -y libegl1 libegl-mesa0 mesa-vulkan-drivers
+          fi
 
       - name: Run Battle Music in Minecraft
         env:

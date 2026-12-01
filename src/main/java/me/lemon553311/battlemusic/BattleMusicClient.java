@@ -16,6 +16,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 //?}
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 //? if >=1.19 {
 import net.minecraft.network.chat.Component;
@@ -114,9 +115,14 @@ public class BattleMusicClient implements ClientModInitializer {
 	/** every client tick -> drive the state machine */
 	public static void onEndClientTick(Minecraft client) {
 		if (stateMachine == null) return;
+		// A logout callback can reset playback before Minecraft clears the old
+		// player and level. A tick in that gap must not start another battle.
+		ClientPacketListener packetListener = client.getConnection();
+		boolean connected = packetListener != null && packetListener.getConnection().isConnected();
 		float musicVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
 				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
-		stateMachine.onClientTick(client.player, client.level, client.isPaused(), musicVolume,
+		stateMachine.onClientTick(connected ? client.player : null, connected ? client.level : null,
+				client.isPaused(), musicVolume,
 				() -> client.getMusicManager().stopPlaying());
 	}
 

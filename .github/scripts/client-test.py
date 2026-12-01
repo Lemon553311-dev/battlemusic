@@ -101,7 +101,7 @@ def run_client(target):
     subprocess.run([
         "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
         "bash", ".github/scripts/gradle-with-retry.sh", f":{target}:runClient",
-        "--configure-on-demand", "--no-daemon", f"-PbattleMusicClientTest={workspace}",
+        "--configure-on-demand", "--no-daemon", "--stacktrace", f"-PbattleMusicClientTest={workspace}",
     ], cwd=ROOT, env=environment, check=True)
     if not (workspace / "passed").is_file():
         raise RuntimeError(f"The client exited before finishing the scenarios. Logs are in {workspace}")

@@ -124,9 +124,9 @@ final class ClientScenarios {
 		awaitClosed(track);
 		require(track.flushCount() > beforeDisconnect && !track.wasDrained(),
 				"Disconnect must discard queued audio");
+		client.await("the old player to be cleared after disconnect", 20, () -> client.player() == null);
 		require(audio.openLines().isEmpty(), "A playback line survived disconnect");
-		// Minecraft may discard tasks queued on the client thread during disconnect.
-		// Closing the recording line already synchronized these channel reads.
+		require(audio.count() == firstLine + 1, "Playback restarted during disconnect");
 		for (Object channel : channels) {
 			require(call(channel, "getLoaded") == null && gain(channel) == 0f,
 					"Disconnect must clear both playback channels");

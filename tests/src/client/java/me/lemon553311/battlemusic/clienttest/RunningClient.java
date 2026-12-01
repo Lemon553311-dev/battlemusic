@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /** Bindings to the mod and the named Minecraft APIs shared by development launches. */
 final class RunningClient {
@@ -125,7 +126,11 @@ final class RunningClient {
 	void await(String description, int seconds, Check<Boolean> condition) throws Exception {
 		long deadline = deadline(seconds);
 		do {
-			if (onClient(condition)) return;
+			try {
+				if (onClient(condition)) return;
+			} catch (TimeoutException discarded) {
+				// Changing worlds can discard a queued observation.
+			}
 			Thread.sleep(50);
 		} while (System.nanoTime() < deadline);
 		throw new AssertionError("Timed out waiting for " + description);
