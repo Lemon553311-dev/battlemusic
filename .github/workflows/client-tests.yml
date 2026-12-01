@@ -2,6 +2,7 @@ name: Minecraft Client Tests
 
 on:
   push:
+  pull_request:
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v5
         with:
-          cache-read-only: false
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
           gradle-home-cache-excludes: caches/fabric-loom/assets
 
       - name: Cache Minecraft 1.21.8 assets
