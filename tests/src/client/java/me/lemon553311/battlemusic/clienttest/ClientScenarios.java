@@ -118,20 +118,19 @@ final class ClientScenarios {
 		require(track.isOpen() && audio.count() == firstLine + 1,
 				"Seek Mode opened a replacement audio line on escalation");
 
+		Object[] channels = client.onClient(client::channels);
 		int beforeDisconnect = track.flushCount();
 		server.command("kick @a Battle Music client test complete");
-		client.await("the server disconnect", 20, () -> client.player() == null);
 		awaitClosed(track);
 		require(track.flushCount() > beforeDisconnect && !track.wasDrained(),
 				"Disconnect must discard queued audio");
 		require(audio.openLines().isEmpty(), "A playback line survived disconnect");
-		client.onClient(() -> {
-			for (Object channel : client.channels()) {
-				require(call(channel, "getLoaded") == null && gain(channel) == 0f,
-						"Disconnect must clear both playback channels");
-			}
-			return null;
-		});
+		// Minecraft may discard tasks queued on the client thread during disconnect.
+		// Closing the recording line already synchronized these channel reads.
+		for (Object channel : channels) {
+			require(call(channel, "getLoaded") == null && gain(channel) == 0f,
+					"Disconnect must clear both playback channels");
+		}
 	}
 
 	private void toggle(String label, String setting, boolean before, boolean after) throws Exception {

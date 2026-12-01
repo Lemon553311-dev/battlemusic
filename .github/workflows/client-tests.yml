@@ -44,11 +44,22 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+          gradle-home-cache-excludes: |
+            caches/fabric-loom/assets
+            caches/neoformruntime/assets
+
+      - name: Cache Minecraft assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/fabric-loom/assets
+            ~/.gradle/caches/neoformruntime/assets
+          key: minecraft-client-assets-${{ matrix.target }}
 
       - name: Install virtual display and software OpenGL
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libflite1
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers libflite1
 
       - name: Run Battle Music in Minecraft
         env:

@@ -95,6 +95,9 @@ def run_client(target):
     subprocess.run(["jar", "cfm", workspace / "client-test.jar", manifest, "-C", classes, "."], check=True)
 
     environment = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", ALSOFT_DRIVERS="null")
+    if target.startswith("26.3-"):
+        # SDL's GLX visual selection cannot find a matching visual on Xvfb.
+        environment["SDL_VIDEO_X11_FORCE_EGL"] = "1"
     subprocess.run([
         "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
         "bash", ".github/scripts/gradle-with-retry.sh", f":{target}:runClient",

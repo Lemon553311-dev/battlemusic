@@ -137,6 +137,7 @@ tasks {
 			// ---- Forge / NeoForge metadata (blank on Fabric tiers) ----
 			"fml_range" to (project.findProperty("mod.fml_range") ?: ""),
 			"loader_dep_id" to (if (loader == "neoforge") "neoforge" else "forge"),
+			"dependency_requirement" to (if (loader == "neoforge") "type=\"required\"" else "mandatory=true"),
 			"loader_range" to (project.findProperty("mod.loader_range") ?: ""),
 			"mc_range_maven" to (project.findProperty("mod.mc_range_maven") ?: ""),
 			"display_test_line" to (project.findProperty("mod.display_test_line") ?: ""),

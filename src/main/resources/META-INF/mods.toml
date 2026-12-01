@@ -18,14 +18,14 @@ ${display_test_line}
 
 [[dependencies.battlemusic]]
 modId="${loader_dep_id}"
-mandatory=true
+${dependency_requirement}
 versionRange="${loader_range}"
 ordering="NONE"
 side="CLIENT"
 
 [[dependencies.battlemusic]]
 modId="minecraft"
-mandatory=true
+${dependency_requirement}
 versionRange="${mc_range_maven}"
 ordering="NONE"
 side="CLIENT"

@@ -17,11 +17,15 @@ final class RunningClient {
 	private static final Class<?>[] NO_ARGUMENTS = {};
 	private final Class<?> mod;
 	private final Object minecraft;
+	private final Object screens;
+	private final Class<?> screenClass;
 	private final Method execute;
 
 	private RunningClient(Class<?> mod, Class<?> clientType, Object minecraft) throws Exception {
 		this.mod = mod;
 		this.minecraft = minecraft;
+		screenClass = type("net.minecraft.client.gui.screens.Screen");
+		screens = screenManager(clientType, minecraft);
 		execute = clientType.getMethod("execute", Runnable.class);
 	}
 
@@ -36,7 +40,7 @@ final class RunningClient {
 				if (instance != null) {
 					RunningClient client = new RunningClient(mod, minecraft, instance);
 					client.await("the resource loading overlay to clear", 120,
-							() -> read(instance, "screen") != null && call(instance, "getOverlay") == null);
+							() -> client.screen() != null && client.overlay() == null);
 					return client;
 				}
 			}
@@ -47,15 +51,14 @@ final class RunningClient {
 
 	void connect(int port) throws Exception {
 		onClient(() -> {
-			Class<?> screenClass = type("net.minecraft.client.gui.screens.Screen");
 			Class<?> clientClass = type("net.minecraft.client.Minecraft");
 			Class<?> connectScreen = type("net.minecraft.client.gui.screens.ConnectScreen");
-			Object parent = read(minecraft, "screen");
+			Object parent = screen();
 			// 1.16.5 opens a connection when its ConnectScreen is constructed.
 			try {
 				Constructor<?> legacy = connectScreen.getConstructor(screenClass, clientClass, String.class, int.class);
 				Object screen = legacy.newInstance(parent, minecraft, "127.0.0.1", port);
-				call(minecraft, "setScreen", new Class<?>[] {screenClass}, screen);
+				setScreen(screen);
 				return null;
 			} catch (NoSuchMethodException newerClient) {
 				// Later clients expose a static connect method.
@@ -81,6 +84,28 @@ final class RunningClient {
 			throw new AssertionError("This client did not expose a compatible connection screen");
 		});
 		await("the player to join the local Minecraft server", 60, () -> player() != null);
+	}
+
+	private Object screenManager(Class<?> clientType, Object client) throws Exception {
+		try {
+			clientType.getMethod("setScreen", screenClass);
+			return client;
+		} catch (NoSuchMethodException newerClient) {
+			// Minecraft 26.2 moved the current screen and loading overlay to Gui.
+			return read(client, "gui");
+		}
+	}
+
+	private Object screen() throws Exception {
+		return screens == minecraft ? read(minecraft, "screen") : call(screens, "screen");
+	}
+
+	private Object overlay() throws Exception {
+		return call(screens, screens == minecraft ? "getOverlay" : "overlay");
+	}
+
+	private void setScreen(Object screen) throws Exception {
+		call(screens, "setScreen", new Class<?>[] {screenClass}, screen);
 	}
 
 	private Object serverData(Class<?> dataClass, String ip) throws Exception {
@@ -148,10 +173,9 @@ final class RunningClient {
 	}
 
 	void saveToggle(String label, boolean oldValue, boolean newValue) throws Exception {
-		Class<?> screenClass = type("net.minecraft.client.gui.screens.Screen");
 		Class<?> factory = type("me.lemon553311.battlemusic.config.ClothConfigScreen");
 		Object screen = invoke(factory.getMethod("build", screenClass), null, (Object) null);
-		call(minecraft, "setScreen", new Class<?>[] {screenClass}, screen);
+		setScreen(screen);
 
 		Map<?, ?> categories = (Map<?, ?>) call(screen, "getCategorizedEntries");
 		for (Object category : categories.values()) {
