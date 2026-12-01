@@ -17,7 +17,7 @@ final class RunningClient {
 	private static final Class<?>[] NO_ARGUMENTS = {};
 	private final Class<?> mod;
 	private final Object minecraft;
-	private final Object screens;
+	private final boolean screensOnGui;
 	private final Class<?> screenClass;
 	private final Method execute;
 
@@ -25,7 +25,7 @@ final class RunningClient {
 		this.mod = mod;
 		this.minecraft = minecraft;
 		screenClass = type("net.minecraft.client.gui.screens.Screen");
-		screens = screenManager(clientType, minecraft);
+		screensOnGui = usesGuiScreens(clientType, screenClass);
 		execute = clientType.getMethod("execute", Runnable.class);
 	}
 
@@ -86,25 +86,28 @@ final class RunningClient {
 		await("the player to join the local Minecraft server", 60, () -> player() != null);
 	}
 
-	private Object screenManager(Class<?> clientType, Object client) throws Exception {
+	private static boolean usesGuiScreens(Class<?> clientType, Class<?> screenClass) {
 		try {
 			clientType.getMethod("setScreen", screenClass);
-			return client;
+			return false;
 		} catch (NoSuchMethodException newerClient) {
 			// Minecraft 26.2 moved the current screen and loading overlay to Gui.
-			return read(client, "gui");
+			return true;
 		}
 	}
 
 	private Object screen() throws Exception {
-		return screens == minecraft ? read(minecraft, "screen") : call(screens, "screen");
+		if (!screensOnGui) return read(minecraft, "screen");
+		Object gui = read(minecraft, "gui");
+		return gui == null ? null : call(gui, "screen");
 	}
 
 	private Object overlay() throws Exception {
-		return call(screens, screens == minecraft ? "getOverlay" : "overlay");
+		return screensOnGui ? call(read(minecraft, "gui"), "overlay") : call(minecraft, "getOverlay");
 	}
 
 	private void setScreen(Object screen) throws Exception {
+		Object screens = screensOnGui ? read(minecraft, "gui") : minecraft;
 		call(screens, "setScreen", new Class<?>[] {screenClass}, screen);
 	}
 

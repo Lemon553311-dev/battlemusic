@@ -59,7 +59,7 @@ jobs:
       - name: Install virtual display and software OpenGL
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers libflite1
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libegl-mesa0 libflite1
 
       - name: Run Battle Music in Minecraft
         env:
