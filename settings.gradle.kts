@@ -5,6 +5,10 @@ pluginManagement {
 			name = "KikuGie Releases"
 			content { includeGroupAndSubgroups("dev.kikugie") }
 		}
+		// Use Google's Maven Central mirror to avoid rate limits on central's public endpoint.
+		maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+			name = "Maven Central mirror"
+		}
 		mavenCentral()
 		val pluginPortal = gradlePluginPortal()
 		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
