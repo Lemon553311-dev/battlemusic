@@ -14,7 +14,7 @@ pluginManagement {
 		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
 	}
 	plugins {
-		id("com.modrinth.minotaur") version "2.+"
+		id("com.modrinth.minotaur") version "2.10.0"
 		id("net.darkhax.curseforgegradle") version "1.3.32"
 		// Builds every <=1.21.8 target on all three loaders (the platform comes
 		// from loom.platform in versions/<id>/gradle.properties). Cannot build
@@ -23,7 +23,7 @@ pluginManagement {
 		// with the two plugins below: mixing Loom-family plugins in one script
 		// breaks Kotlin DSL accessor generation for every target.
 		id("dev.architectury.loom") version "1.17.494"
-		id("net.fabricmc.fabric-loom") version "1.17.+"   // build.fabric26.gradle.kts only
+		id("net.fabricmc.fabric-loom") version "1.17.21"   // build.fabric26.gradle.kts only
 		id("net.neoforged.moddev") version "2.0.147"      // build.neoforge26.gradle.kts only
 	}
 }
@@ -31,8 +31,10 @@ pluginManagement {
 plugins {
 	// Stonecutter: one source tree -> a jar per Minecraft version AND loader.
 	id("dev.kikugie.stonecutter") version "0.9.6"
-	// Lets Gradle auto-download the JDK toolchains (8 / 16 / 17 / 21 / 25) each version needs.
-	id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+	// CI provisions the toolchains through setup-java. Local builds can download them.
+	if (!providers.gradleProperty("ciToolchains").isPresent) {
+		id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+	}
 }
 
 stonecutter {

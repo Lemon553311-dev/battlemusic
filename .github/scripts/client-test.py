@@ -23,6 +23,16 @@ def targets():
     return re.findall(r'^\s*version\("([^"]+-(?:fabric|forge|neoforge))",', settings, re.M)
 
 
+def client_matrix():
+    jobs = []
+    for target in targets():
+        version, loader = target.rsplit("-", 1)
+        # The 26.x NeoForge targets use ModDevGradle, which has its own asset directory.
+        cache = "neoformruntime" if version.startswith("26.") and loader == "neoforge" else "fabric-loom"
+        jobs.append({"target": target, "asset_cache": f"{cache}-{version}"})
+    return {"include": jobs}
+
+
 def get_json(url):
     with urlopen(url, timeout=60) as response:
         return json.load(response)
@@ -110,7 +120,7 @@ def run_client(target):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--matrix"]:
-        print(json.dumps({"target": targets()}, separators=(",", ":")))
+        print(json.dumps(client_matrix(), separators=(",", ":")))
     elif len(sys.argv) == 2 and sys.argv[1] in targets():
         run_client(sys.argv[1])
     else:
