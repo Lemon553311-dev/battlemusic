@@ -82,13 +82,19 @@ plugins {
 
 // Loom can add Maven Central before the target build scripts apply, so register
 // the mirror first for every project to avoid probing Central on cold resolves.
-gradle.beforeProject { project ->
-	project.repositories {
-		maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationListener {
+	override fun beforeEvaluate(project: org.gradle.api.Project) {
+		project.repositories.maven {
 			name = "Maven Central mirror"
+			url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
 		}
 	}
-}
+
+	override fun afterEvaluate(
+		project: org.gradle.api.Project,
+		state: org.gradle.api.ProjectState,
+	) = Unit
+})
 
 stonecutter {
 	create(rootProject) {
