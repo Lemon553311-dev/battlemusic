@@ -83,6 +83,20 @@ plugins {
 // mirror to every project, then remove those direct endpoints after evaluation.
 gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationListener {
 	override fun beforeEvaluate(project: org.gradle.api.Project) {
+		// Legacy Loom/Forge plugins can add Maven Central repositories after the
+		// project has been evaluated. Rewrite them as soon as they are registered,
+		// including buildscript repositories used by detached plugin configurations.
+		val redirectMavenCentral: (org.gradle.api.artifacts.repositories.ArtifactRepository) -> Unit = { repository ->
+			val mavenRepository = repository as? org.gradle.api.artifacts.repositories.MavenArtifactRepository
+			if (mavenRepository != null && (mavenRepository.url.host == "repo.maven.apache.org" || mavenRepository.url.host == "repo1.maven.org")) {
+				mavenRepository.url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+			}
+		}
+		project.repositories.whenObjectAdded { repository -> redirectMavenCentral(repository) }
+		project.buildscript.repositories.whenObjectAdded { repository -> redirectMavenCentral(repository) }
+		project.repositories.forEach(redirectMavenCentral)
+		project.buildscript.repositories.forEach(redirectMavenCentral)
+
 		project.repositories.maven {
 			name = "Maven Central mirror"
 			url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
