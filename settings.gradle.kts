@@ -92,11 +92,11 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 				mavenRepository.url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
 			}
 		}
-		project.repositories.whenObjectAdded(org.gradle.api.Action<org.gradle.api.artifacts.repositories.ArtifactRepository> { repository ->
-			redirectMavenCentral(repository)
+		project.repositories.whenObjectAdded(org.gradle.api.Action<org.gradle.api.artifacts.repositories.ArtifactRepository> {
+			redirectMavenCentral(this)
 		})
-		project.buildscript.repositories.whenObjectAdded(org.gradle.api.Action<org.gradle.api.artifacts.repositories.ArtifactRepository> { repository ->
-			redirectMavenCentral(repository)
+		project.buildscript.repositories.whenObjectAdded(org.gradle.api.Action<org.gradle.api.artifacts.repositories.ArtifactRepository> {
+			redirectMavenCentral(this)
 		})
 		project.repositories.forEach(redirectMavenCentral)
 		project.buildscript.repositories.forEach(redirectMavenCentral)
