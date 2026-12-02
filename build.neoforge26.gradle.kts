@@ -31,7 +31,6 @@ java {
 }
 
 repositories {
-	maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "Maven Central mirror" }
 	maven("https://maven.shedaniel.me/") { name = "Shedaniel" }
 }
 
