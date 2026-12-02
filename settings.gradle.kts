@@ -5,11 +5,14 @@ pluginManagement {
 			name = "KikuGie Releases"
 			content { includeGroupAndSubgroups("dev.kikugie") }
 		}
-		mavenCentral()
+		// Use Google's Maven Central mirror to avoid rate limits on central's public endpoint.
+		maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+			name = "Maven Central mirror"
+		}
 		val pluginPortal = gradlePluginPortal()
 		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
 		val architectury = maven("https://maven.architectury.dev/") { name = "Architectury" }
-		maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
+		val minecraftForge = maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
 		val neoForged = maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
 		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
 
@@ -42,6 +45,15 @@ pluginManagement {
 				includeModule("net.neoforged", "moddev-gradle")
 			}
 		}
+		// Loom's Forge tooling publishes these groups on Forge Maven; routing them
+		// there avoids a Central 429 when the Central mirror does not carry them.
+		exclusiveContent {
+			forRepositories(minecraftForge)
+			filter {
+				includeGroup("net.minecraftforge")
+				includeGroupAndSubgroups("de.oceanlabs.mcp")
+			}
+		}
 	}
 	plugins {
 		id("com.modrinth.minotaur") version "2.10.0"
@@ -64,6 +76,107 @@ plugins {
 	// CI provisions the toolchains through setup-java. Local builds can download them.
 	if (!providers.gradleProperty("ciToolchains").isPresent) {
 		id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+	}
+}
+
+// Loom can add direct Maven Central repositories while applying plugins. Add the
+// mirror to every project, then remove those direct endpoints after evaluation.
+gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationListener {
+	override fun beforeEvaluate(project: org.gradle.api.Project) {
+		project.repositories.maven {
+			name = "Maven Central mirror"
+			url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+		}
+		val fabric = project.repositories.maven {
+			name = "Fabric"
+			url = project.uri("https://maven.fabricmc.net/")
+		}
+		val architectury = project.repositories.maven {
+			name = "Architectury"
+			url = project.uri("https://maven.architectury.dev/")
+		}
+		val minecraftForge = project.repositories.maven {
+			name = "MinecraftForge"
+			url = project.uri("https://maven.minecraftforge.net/")
+		}
+		val neoForged = project.repositories.maven {
+			name = "NeoForged"
+			url = project.uri("https://maven.neoforged.net/releases/")
+		}
+		val neoForgedMojangMeta = project.repositories.maven {
+			name = "NeoForged Mojang metadata"
+			url = project.uri("https://maven.neoforged.net/mojang-meta/")
+		}
+		val terraformers = project.repositories.maven {
+			name = "TerraformersMC"
+			url = project.uri("https://maven.terraformersmc.com/releases")
+		}
+		val shedaniel = project.repositories.maven {
+			name = "Shedaniel"
+			url = project.uri("https://maven.shedaniel.me/")
+		}
+		val mojang = project.repositories.maven {
+			name = "Mojang"
+			url = project.uri("https://libraries.minecraft.net/")
+		}
+		val modrinth = project.repositories.maven {
+			name = "Modrinth"
+			url = project.uri("https://api.modrinth.com/maven")
+		}
+
+		project.repositories.exclusiveContent {
+			forRepositories(fabric)
+			filter { includeGroupAndSubgroups("net.fabricmc") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(architectury)
+			filter { includeGroupAndSubgroups("dev.architectury") }
+		}
+		project.repositories.exclusiveContent {
+			// Forge and NeoForge share artifacts across their standard Maven hosts.
+			// NeoForge publishes Minecraft metadata dependencies on a separate endpoint.
+			forRepositories(minecraftForge, neoForged, neoForgedMojangMeta)
+			filter {
+				includeGroup("net.minecraftforge")
+				includeGroup("de.oceanlabs.mcp")
+				includeGroup("cpw.mods")
+				includeGroup("net.neoforged")
+				// Don't capture Loom's generated hash-suffixed library coordinates.
+				includeGroupByRegex("net\\.neoforged\\.[^.]+")
+			}
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(terraformers)
+			filter { includeGroupAndSubgroups("com.terraformersmc") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(shedaniel)
+			filter { includeGroupAndSubgroups("me.shedaniel") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(mojang)
+			filter { includeGroup("com.mojang") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(modrinth)
+			filter { includeGroup("maven.modrinth") }
+		}
+	}
+
+	override fun afterEvaluate(
+		project: org.gradle.api.Project,
+		state: org.gradle.api.ProjectState,
+	) = Unit
+})
+
+gradle.projectsEvaluated {
+	gradle.rootProject.allprojects.forEach { project ->
+		val directMavenCentralRepos = project.repositories
+			.filterIsInstance<org.gradle.api.artifacts.repositories.MavenArtifactRepository>()
+			.filter { it.url.host == "repo.maven.apache.org" || it.url.host == "repo1.maven.org" }
+		directMavenCentralRepos.forEach {
+			it.url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+		}
 	}
 }
 

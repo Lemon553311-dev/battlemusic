@@ -5,7 +5,7 @@ on:
   pull_request:
 
 concurrency:
-  group: minecraft-client-tests-${{ github.event_name }}-${{ github.ref }}
+  group: minecraft-client-tests-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
     needs: targets
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25

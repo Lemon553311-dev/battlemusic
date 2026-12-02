@@ -42,8 +42,9 @@ runs:
           ~/.gradle/caches/modules-2/files-2.1
           ~/.gradle/caches/modules-2/metadata-*
           ~/.gradle/caches/modules-2/resources-2.1
-        key: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
-        restore-keys: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
+        # v2 clears repository-specific resolution metadata from the old direct-Central cache.
+        key: gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
+        restore-keys: gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
 
     - name: Restore Gradle dependencies
       if: inputs.save-cache != 'true' || github.ref != 'refs/heads/main'
@@ -53,5 +54,5 @@ runs:
           ~/.gradle/caches/modules-2/files-2.1
           ~/.gradle/caches/modules-2/metadata-*
           ~/.gradle/caches/modules-2/resources-2.1
-        key: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
-        restore-keys: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
+        key: gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
+        restore-keys: gradle-modules-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-

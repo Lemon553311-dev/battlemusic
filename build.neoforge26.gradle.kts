@@ -30,10 +30,6 @@ java {
 	}
 }
 
-repositories {
-	maven("https://maven.shedaniel.me/") { name = "Shedaniel" }
-}
-
 neoForge {
 	version = property("deps.neoforge") as String
 
