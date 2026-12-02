@@ -157,6 +157,11 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			filter { includeGroup("maven.modrinth") }
 		}
 	}
+
+	override fun afterEvaluate(
+		project: org.gradle.api.Project,
+		state: org.gradle.api.ProjectState,
+	) = Unit
 })
 
 gradle.projectsEvaluated {
