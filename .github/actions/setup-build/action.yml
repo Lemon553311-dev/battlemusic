@@ -22,19 +22,21 @@ runs:
     - name: Cache Gradle distribution
       if: inputs.save-cache == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@v5
-      with: &gradle-distribution
+      with:
         path: ~/.gradle/wrapper/dists
         key: gradle-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
 
     - name: Restore Gradle distribution
       if: inputs.save-cache != 'true' || github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v5
-      with: *gradle-distribution
+      with:
+        path: ~/.gradle/wrapper/dists
+        key: gradle-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
 
     - name: Cache Gradle dependencies
       if: inputs.save-cache == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@v5
-      with: &gradle-dependencies
+      with:
         # Cache downloads and resolution metadata. Gradle recreates locks and derived caches.
         path: |
           ~/.gradle/caches/modules-2/files-2.1
@@ -46,4 +48,10 @@ runs:
     - name: Restore Gradle dependencies
       if: inputs.save-cache != 'true' || github.ref != 'refs/heads/main'
       uses: actions/cache/restore@v5
-      with: *gradle-dependencies
+      with:
+        path: |
+          ~/.gradle/caches/modules-2/files-2.1
+          ~/.gradle/caches/modules-2/metadata-*
+          ~/.gradle/caches/modules-2/resources-2.1
+        key: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
+        restore-keys: gradle-modules-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
