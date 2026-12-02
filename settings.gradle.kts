@@ -83,7 +83,7 @@ plugins {
 // mirror to every project, then remove those direct endpoints after evaluation.
 gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationListener {
 	override fun beforeEvaluate(project: org.gradle.api.Project) {
-		val mavenCentralMirror = project.repositories.maven {
+		project.repositories.maven {
 			name = "Maven Central mirror"
 			url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
 		}
@@ -127,12 +127,6 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 		project.repositories.exclusiveContent {
 			forRepositories(architectury)
 			filter { includeGroupAndSubgroups("dev.architectury") }
-		}
-		// Loom resolves LWJGL natives through minecraftNatives, which otherwise
-		// probes Maven Central directly and hits its CI rate limit.
-		project.repositories.exclusiveContent {
-			forRepositories(mavenCentralMirror)
-			filter { includeGroup("org.lwjgl") }
 		}
 		project.repositories.exclusiveContent {
 			// Forge and NeoForge share cpw.mods artifacts across both Maven hosts.
