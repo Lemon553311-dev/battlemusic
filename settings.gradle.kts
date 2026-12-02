@@ -157,17 +157,16 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			filter { includeGroup("maven.modrinth") }
 		}
 	}
+})
 
-	override fun afterEvaluate(
-		project: org.gradle.api.Project,
-		state: org.gradle.api.ProjectState,
-	) {
+gradle.projectsEvaluated {
+	gradle.rootProject.allprojects.forEach { project ->
 		val directMavenCentralRepos = project.repositories
 			.filterIsInstance<org.gradle.api.artifacts.repositories.MavenArtifactRepository>()
 			.filter { it.url.host == "repo.maven.apache.org" || it.url.host == "repo1.maven.org" }
 		directMavenCentralRepos.forEach { project.repositories.remove(it) }
 	}
-})
+}
 
 stonecutter {
 	create(rootProject) {
