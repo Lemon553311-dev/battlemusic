@@ -48,6 +48,7 @@ val requiredJava: JavaVersion = when {
 }
 
 repositories {
+	maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "Maven Central mirror" }
 	maven("https://maven.terraformersmc.com/releases") { name = "TerraformersMC" }
 	// Fallback for Mod Menu: the TerraformersMC maven intermittently 400s on
 	// specific jars. Same jars, group maven.modrinth.

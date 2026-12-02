@@ -31,6 +31,7 @@ java {
 }
 
 repositories {
+	maven("https://maven-central.storage-download.googleapis.com/maven2/") { name = "Maven Central mirror" }
 	maven("https://maven.terraformersmc.com/releases") { name = "TerraformersMC" }
 	// fallback for Mod Menu when the TerraformersMC maven 400s (see build.gradle.kts)
 	exclusiveContent {
