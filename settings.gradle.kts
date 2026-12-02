@@ -18,6 +18,7 @@ pluginManagement {
 			forRepositories(pluginPortal)
 			filter {
 				includeGroup("com.modrinth.minotaur")
+			includeGroup("gradle.plugin.org.jetbrains.gradle.plugin.idea-ext")
 				includeGroup("net.darkhax.curseforgegradle")
 				includeGroupAndSubgroups("org.gradle.toolchains")
 			}
@@ -29,6 +30,10 @@ pluginManagement {
 		exclusiveContent {
 			forRepositories(architectury)
 			filter { includeGroupAndSubgroups("dev.architectury") }
+		}
+		exclusiveContent {
+			forRepository { maven("https://libraries.minecraft.net/") { name = "Mojang" } }
+			filter { includeGroup("com.mojang") }
 		}
 		exclusiveContent {
 			forRepositories(neoForged)

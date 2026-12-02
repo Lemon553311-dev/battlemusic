@@ -38,6 +38,9 @@ jobs:
       actions: read
       contents: read
 
+    env:
+      ORG_GRADLE_PROJECT_ciToolchains: 'true'
+
     strategy:
       fail-fast: false
       matrix:
@@ -68,17 +71,11 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    - name: Set up Java 25
+    - name: Set up Java and Gradle dependencies
       if: matrix.language == 'java-kotlin'
-      uses: actions/setup-java@v5
+      uses: ./.github/actions/setup-build
       with:
-        distribution: temurin
-        java-version: '25'
-        cache: gradle
-
-    - name: Make gradlew executable
-      if: matrix.language == 'java-kotlin'
-      run: chmod +x ./gradlew
+        target: ${{ matrix.target }}
 
     # Add any setup steps before running the `github/codeql-action/init` action.
     # This includes steps like installing compilers or runtimes (`actions/setup-node`
@@ -109,7 +106,7 @@ jobs:
       if: matrix.build-mode == 'manual'
       shell: bash
       run: |
-        ./gradlew ":${{ matrix.target }}:classes" --configure-on-demand --no-daemon
+        bash .github/scripts/gradle-with-retry.sh ":${{ matrix.target }}:classes" --configure-on-demand --no-daemon
 
     - name: Perform CodeQL Analysis
       uses: github/codeql-action/analyze@v4
