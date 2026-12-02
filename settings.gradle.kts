@@ -9,7 +9,6 @@ pluginManagement {
 		maven("https://maven-central.storage-download.googleapis.com/maven2/") {
 			name = "Maven Central mirror"
 		}
-		mavenCentral()
 		val pluginPortal = gradlePluginPortal()
 		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
 		val architectury = maven("https://maven.architectury.dev/") { name = "Architectury" }
@@ -80,8 +79,8 @@ plugins {
 	}
 }
 
-// Loom can add Maven Central before the target build scripts apply, so register
-// the mirror first for every project to avoid probing Central on cold resolves.
+// Loom can add direct Maven Central repositories while applying plugins. Add the
+// mirror to every project, then remove those direct endpoints after evaluation.
 gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationListener {
 	override fun beforeEvaluate(project: org.gradle.api.Project) {
 		val mavenCentralMirror = project.repositories.maven {
@@ -168,7 +167,12 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 	override fun afterEvaluate(
 		project: org.gradle.api.Project,
 		state: org.gradle.api.ProjectState,
-	) = Unit
+	) {
+		val directMavenCentralRepos = project.repositories
+			.filterIsInstance<org.gradle.api.artifacts.repositories.MavenArtifactRepository>()
+			.filter { it.url.host == "repo.maven.apache.org" || it.url.host == "repo1.maven.org" }
+		directMavenCentralRepos.forEach { project.repositories.remove(it) }
+	}
 })
 
 stonecutter {
