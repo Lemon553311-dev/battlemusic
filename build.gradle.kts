@@ -47,20 +47,6 @@ val requiredJava: JavaVersion = when {
 	else -> JavaVersion.VERSION_1_8
 }
 
-repositories {
-	maven("https://maven.terraformersmc.com/releases") { name = "TerraformersMC" }
-	// Fallback for Mod Menu: the TerraformersMC maven intermittently 400s on
-	// specific jars. Same jars, group maven.modrinth.
-	exclusiveContent {
-		forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
-		filter { includeGroup("maven.modrinth") }
-	}
-	maven("https://maven.shedaniel.me/") { name = "Shedaniel" }
-	maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
-	maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
-	maven("https://maven.architectury.dev/") { name = "Architectury" }
-}
-
 dependencies {
 	minecraft("com.mojang:minecraft:$mcVersion")
 	mappings(loom.officialMojangMappings())

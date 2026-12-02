@@ -88,6 +88,75 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			name = "Maven Central mirror"
 			url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
 		}
+		val fabric = project.repositories.maven {
+			name = "Fabric"
+			url = project.uri("https://maven.fabricmc.net/")
+		}
+		val architectury = project.repositories.maven {
+			name = "Architectury"
+			url = project.uri("https://maven.architectury.dev/")
+		}
+		val minecraftForge = project.repositories.maven {
+			name = "MinecraftForge"
+			url = project.uri("https://maven.minecraftforge.net/")
+		}
+		val neoForged = project.repositories.maven {
+			name = "NeoForged"
+			url = project.uri("https://maven.neoforged.net/releases/")
+		}
+		val terraformers = project.repositories.maven {
+			name = "TerraformersMC"
+			url = project.uri("https://maven.terraformersmc.com/releases")
+		}
+		val shedaniel = project.repositories.maven {
+			name = "Shedaniel"
+			url = project.uri("https://maven.shedaniel.me/")
+		}
+		val mojang = project.repositories.maven {
+			name = "Mojang"
+			url = project.uri("https://libraries.minecraft.net/")
+		}
+		val modrinth = project.repositories.maven {
+			name = "Modrinth"
+			url = project.uri("https://api.modrinth.com/maven")
+		}
+
+		project.repositories.exclusiveContent {
+			forRepositories(fabric)
+			filter { includeGroupAndSubgroups("net.fabricmc") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(architectury)
+			filter { includeGroupAndSubgroups("dev.architectury") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(minecraftForge)
+			filter {
+				includeGroupAndSubgroups("net.minecraftforge")
+				includeGroupAndSubgroups("de.oceanlabs.mcp")
+				includeGroupAndSubgroups("cpw.mods")
+			}
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(neoForged)
+			filter { includeGroupAndSubgroups("net.neoforged") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(terraformers)
+			filter { includeGroupAndSubgroups("com.terraformersmc") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(shedaniel)
+			filter { includeGroupAndSubgroups("me.shedaniel") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(mojang)
+			filter { includeGroup("com.mojang") }
+		}
+		project.repositories.exclusiveContent {
+			forRepositories(modrinth)
+			filter { includeGroup("maven.modrinth") }
+		}
 	}
 
 	override fun afterEvaluate(

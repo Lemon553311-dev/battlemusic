@@ -30,16 +30,6 @@ java {
 	}
 }
 
-repositories {
-	maven("https://maven.terraformersmc.com/releases") { name = "TerraformersMC" }
-	// fallback for Mod Menu when the TerraformersMC maven 400s (see build.gradle.kts)
-	exclusiveContent {
-		forRepository { maven("https://api.modrinth.com/maven") { name = "Modrinth" } }
-		filter { includeGroup("maven.modrinth") }
-	}
-	maven("https://maven.shedaniel.me/") { name = "Shedaniel" }
-}
-
 dependencies {
 	minecraft("com.mojang:minecraft:$mcVersion")
 
