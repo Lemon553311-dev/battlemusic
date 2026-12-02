@@ -130,19 +130,14 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			filter { includeGroupAndSubgroups("dev.architectury") }
 		}
 		project.repositories.exclusiveContent {
-			forRepositories(minecraftForge)
+			// Forge and NeoForge share cpw.mods artifacts across both Maven hosts.
+			forRepositories(minecraftForge, neoForged)
 			filter {
 				includeGroup("net.minecraftforge")
 				includeGroup("de.oceanlabs.mcp")
 				includeGroup("cpw.mods")
-			}
-		}
-		project.repositories.exclusiveContent {
-			forRepositories(neoForged)
-			// Route published NeoForge groups to their publisher without
-			// capturing Loom's generated hash-suffixed library coordinates.
-			filter {
 				includeGroup("net.neoforged")
+				// Don't capture Loom's generated hash-suffixed library coordinates.
 				includeGroupByRegex("net\\.neoforged\\.[^.]+")
 			}
 		}
