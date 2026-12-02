@@ -103,6 +103,10 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			name = "NeoForged"
 			url = project.uri("https://maven.neoforged.net/releases/")
 		}
+		val neoForgedMojangMeta = project.repositories.maven {
+			name = "NeoForged Mojang metadata"
+			url = project.uri("https://maven.neoforged.net/mojang-meta/")
+		}
 		val terraformers = project.repositories.maven {
 			name = "TerraformersMC"
 			url = project.uri("https://maven.terraformersmc.com/releases")
@@ -129,8 +133,9 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 			filter { includeGroupAndSubgroups("dev.architectury") }
 		}
 		project.repositories.exclusiveContent {
-			// Forge and NeoForge share cpw.mods artifacts across both Maven hosts.
-			forRepositories(minecraftForge, neoForged)
+			// Forge and NeoForge share artifacts across their standard Maven hosts.
+			// NeoForge publishes Minecraft metadata dependencies on a separate endpoint.
+			forRepositories(minecraftForge, neoForged, neoForgedMojangMeta)
 			filter {
 				includeGroup("net.minecraftforge")
 				includeGroup("de.oceanlabs.mcp")
