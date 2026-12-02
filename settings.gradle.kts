@@ -6,15 +6,45 @@ pluginManagement {
 			content { includeGroupAndSubgroups("dev.kikugie") }
 		}
 		mavenCentral()
-		gradlePluginPortal()
-		maven("https://maven.fabricmc.net/")
-		maven("https://maven.architectury.dev/") { name = "Architectury" }
+		val pluginPortal = gradlePluginPortal()
+		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
+		val architectury = maven("https://maven.architectury.dev/") { name = "Architectury" }
 		maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
-		maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
+		val neoForged = maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
 		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
+
+		// Maven Central can rate-limit probes for plugins hosted elsewhere.
+		exclusiveContent {
+			forRepositories(pluginPortal)
+			filter {
+				includeGroup("com.modrinth.minotaur")
+			includeGroup("gradle.plugin.org.jetbrains.gradle.plugin.idea-ext")
+				includeGroup("net.darkhax.curseforgegradle")
+				includeGroupAndSubgroups("org.gradle.toolchains")
+			}
+		}
+		exclusiveContent {
+			forRepositories(fabric)
+			filter { includeGroupAndSubgroups("net.fabricmc") }
+		}
+		exclusiveContent {
+			forRepositories(architectury)
+			filter { includeGroupAndSubgroups("dev.architectury") }
+		}
+		exclusiveContent {
+			forRepository { maven("https://libraries.minecraft.net/") { name = "Mojang" } }
+			filter { includeGroup("com.mojang") }
+		}
+		exclusiveContent {
+			forRepositories(neoForged)
+			filter {
+				includeGroup("net.neoforged.moddev")
+				includeModule("net.neoforged", "moddev-gradle")
+			}
+		}
 	}
 	plugins {
-		id("com.modrinth.minotaur") version "2.+"
+		id("com.modrinth.minotaur") version "2.10.0"
 		id("net.darkhax.curseforgegradle") version "1.3.32"
 		// Builds every <=1.21.8 target on all three loaders (the platform comes
 		// from loom.platform in versions/<id>/gradle.properties). Cannot build
@@ -23,7 +53,7 @@ pluginManagement {
 		// with the two plugins below: mixing Loom-family plugins in one script
 		// breaks Kotlin DSL accessor generation for every target.
 		id("dev.architectury.loom") version "1.17.494"
-		id("net.fabricmc.fabric-loom") version "1.17.+"   // build.fabric26.gradle.kts only
+		id("net.fabricmc.fabric-loom") version "1.17.21"   // build.fabric26.gradle.kts only
 		id("net.neoforged.moddev") version "2.0.147"      // build.neoforge26.gradle.kts only
 	}
 }
@@ -31,8 +61,10 @@ pluginManagement {
 plugins {
 	// Stonecutter: one source tree -> a jar per Minecraft version AND loader.
 	id("dev.kikugie.stonecutter") version "0.9.6"
-	// Lets Gradle auto-download the JDK toolchains (8 / 16 / 17 / 21 / 25) each version needs.
-	id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+	// CI provisions the toolchains through setup-java. Local builds can download them.
+	if (!providers.gradleProperty("ciToolchains").isPresent) {
+		id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+	}
 }
 
 stonecutter {

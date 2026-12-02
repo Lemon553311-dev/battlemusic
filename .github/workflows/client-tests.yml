@@ -11,6 +11,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  ORG_GRADLE_PROJECT_ciToolchains: 'true'
+
 jobs:
   targets:
     runs-on: ubuntu-latest
@@ -31,30 +34,19 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Java toolchains
-        uses: actions/setup-java@v5
+      - uses: ./.github/actions/setup-build
         with:
-          distribution: temurin
-          java-version: |
-            17
-            21
-            25
+          target: ${{ matrix.target }}
 
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v5
+      - name: Restore Minecraft assets
+        id: assets
+        uses: actions/cache/restore@v5
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
-          gradle-home-cache-excludes: |
-            caches/fabric-loom/assets
-            caches/neoformruntime/assets
-
-      - name: Cache Minecraft assets
-        uses: actions/cache@v5
-        with:
-          path: |
+          path: &asset-paths |
             ~/.gradle/caches/fabric-loom/assets
             ~/.gradle/caches/neoformruntime/assets
-          key: minecraft-client-assets-${{ matrix.target }}
+          key: minecraft-assets-v2-${{ matrix.asset_cache }}
+          restore-keys: minecraft-client-assets-${{ matrix.target }}
 
       - name: Install virtual display and software OpenGL
         env:
@@ -70,6 +62,13 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: python3 .github/scripts/client-test.py "$TARGET"
+
+      - name: Save Minecraft assets
+        if: github.ref == 'refs/heads/main' && steps.assets.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: *asset-paths
+          key: ${{ steps.assets.outputs.cache-primary-key }}
 
       - name: Upload client and server logs on failure
         if: failure()

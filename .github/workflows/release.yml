@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+env:
+  ORG_GRADLE_PROJECT_ciToolchains: 'true'
+
 jobs:
   # One job per Stonecutter target, in parallel.
   build:
@@ -58,24 +61,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # 17/21/25 as toolchain base; older per-tier JDKs (8, 16) come via foojay.
-      - &setup-jdks
-        name: Set up JDKs
-        uses: actions/setup-java@v5
+      - uses: ./.github/actions/setup-build
         with:
-          distribution: temurin
-          java-version: |
-            17
-            21
-            25
-
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+          target: ${{ matrix.target }}
+          save-cache: 'true'
 
       - name: Build ${{ matrix.target }}
         # MOD_VERSION must be gated to tags: github.ref_name on a branch push is
@@ -111,19 +100,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up JDKs
-        uses: actions/setup-java@v5
+      - uses: ./.github/actions/setup-build
         with:
-          distribution: temurin
-          java-version: |
-            17
-            21
-            25
-
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          target: unit-tests
+          save-cache: 'true'
 
       - name: Run unit tests
         run: bash .github/scripts/gradle-with-retry.sh :tests:test --configure-on-demand --no-daemon
@@ -136,7 +116,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - *setup-jdks
+      - uses: ./.github/actions/setup-build
+        with:
+          target: ${{ matrix.target }}
 
       - uses: actions/download-artifact@v7
         with:
