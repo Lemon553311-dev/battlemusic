@@ -5,21 +5,38 @@ pluginManagement {
 			name = "KikuGie Releases"
 			content { includeGroupAndSubgroups("dev.kikugie") }
 		}
-		// Resolve Loom's plugin marker and implementation directly from its publisher.
+		mavenCentral()
+		val pluginPortal = gradlePluginPortal()
+		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
+		val architectury = maven("https://maven.architectury.dev/") { name = "Architectury" }
+		maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
+		val neoForged = maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
+		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
+
+		// Maven Central can rate-limit probes for plugins hosted elsewhere.
 		exclusiveContent {
-			forRepository { maven("https://maven.architectury.dev/") { name = "Architectury Loom" } }
+			forRepositories(pluginPortal)
 			filter {
-				includeGroup("dev.architectury.loom")
-				includeModule("dev.architectury", "architectury-loom")
+				includeGroup("com.modrinth.minotaur")
+				includeGroup("net.darkhax.curseforgegradle")
+				includeGroupAndSubgroups("org.gradle.toolchains")
 			}
 		}
-		mavenCentral()
-		gradlePluginPortal()
-		maven("https://maven.fabricmc.net/")
-		maven("https://maven.architectury.dev/") { name = "Architectury" }
-		maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
-		maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
-		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
+		exclusiveContent {
+			forRepositories(fabric)
+			filter { includeGroupAndSubgroups("net.fabricmc") }
+		}
+		exclusiveContent {
+			forRepositories(architectury)
+			filter { includeGroupAndSubgroups("dev.architectury") }
+		}
+		exclusiveContent {
+			forRepositories(neoForged)
+			filter {
+				includeGroup("net.neoforged.moddev")
+				includeModule("net.neoforged", "moddev-gradle")
+			}
+		}
 	}
 	plugins {
 		id("com.modrinth.minotaur") version "2.10.0"
