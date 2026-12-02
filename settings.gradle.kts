@@ -5,6 +5,14 @@ pluginManagement {
 			name = "KikuGie Releases"
 			content { includeGroupAndSubgroups("dev.kikugie") }
 		}
+		// Resolve Loom's plugin marker and implementation directly from its publisher.
+		exclusiveContent {
+			forRepository { maven("https://maven.architectury.dev/") { name = "Architectury Loom" } }
+			filter {
+				includeGroup("dev.architectury.loom")
+				includeModule("dev.architectury", "architectury-loom")
+			}
+		}
 		mavenCentral()
 		gradlePluginPortal()
 		maven("https://maven.fabricmc.net/")

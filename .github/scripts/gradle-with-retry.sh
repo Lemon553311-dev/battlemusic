@@ -22,8 +22,13 @@ for delay in 10 30; do
     exit "$build_status"
   fi
 
+  refresh=()
+  if ! grep -Fq 'loom.util.download.DownloadException: Failed to download' "$build_log"; then
+    refresh=(--refresh-dependencies)
+  fi
   echo "::warning::Gradle dependency or asset download failed. Retrying in $delay seconds."
   sleep "$delay"
 done
 
-"${build[@]}"
+# On the last attempt, bypass stale Maven lookup results and log the failing URL if available.
+"${build[@]}" "${refresh[@]}" --info
