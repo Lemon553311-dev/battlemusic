@@ -13,7 +13,7 @@ pluginManagement {
 		val pluginPortal = gradlePluginPortal()
 		val fabric = maven("https://maven.fabricmc.net/") { name = "Fabric" }
 		val architectury = maven("https://maven.architectury.dev/") { name = "Architectury" }
-		maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
+		val minecraftForge = maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
 		val neoForged = maven("https://maven.neoforged.net/releases/") { name = "NeoForged" }
 		maven("https://maven.kikugie.dev/snapshots") { name = "KikuGie Snapshots" }
 
@@ -44,6 +44,15 @@ pluginManagement {
 			filter {
 				includeGroup("net.neoforged.moddev")
 				includeModule("net.neoforged", "moddev-gradle")
+			}
+		}
+		// Loom's Forge tooling publishes these groups on Forge Maven; routing them
+		// there avoids a Central 429 when the Central mirror does not carry them.
+		exclusiveContent {
+			forRepositories(minecraftForge)
+			filter {
+				includeGroup("net.minecraftforge")
+				includeGroupAndSubgroups("de.oceanlabs.mcp")
 			}
 		}
 	}
