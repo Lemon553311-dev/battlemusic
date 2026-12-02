@@ -132,14 +132,19 @@ gradle.addProjectEvaluationListener(object : org.gradle.api.ProjectEvaluationLis
 		project.repositories.exclusiveContent {
 			forRepositories(minecraftForge)
 			filter {
-				includeGroupAndSubgroups("net.minecraftforge")
-				includeGroupAndSubgroups("de.oceanlabs.mcp")
-				includeGroupAndSubgroups("cpw.mods")
+				includeGroup("net.minecraftforge")
+				includeGroup("de.oceanlabs.mcp")
+				includeGroup("cpw.mods")
 			}
 		}
 		project.repositories.exclusiveContent {
 			forRepositories(neoForged)
-			filter { includeGroupAndSubgroups("net.neoforged") }
+			// Route published NeoForge groups to their publisher without
+			// capturing Loom's generated hash-suffixed library coordinates.
+			filter {
+				includeGroup("net.neoforged")
+				includeGroupByRegex("net\\.neoforged\\.[^.]+")
+			}
 		}
 		project.repositories.exclusiveContent {
 			forRepositories(terraformers)
