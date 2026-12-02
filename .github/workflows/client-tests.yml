@@ -28,7 +28,7 @@ jobs:
     needs: targets
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
