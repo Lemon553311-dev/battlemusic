@@ -169,7 +169,9 @@ gradle.projectsEvaluated {
 		val directMavenCentralRepos = project.repositories
 			.filterIsInstance<org.gradle.api.artifacts.repositories.MavenArtifactRepository>()
 			.filter { it.url.host == "repo.maven.apache.org" || it.url.host == "repo1.maven.org" }
-		directMavenCentralRepos.forEach { project.repositories.remove(it) }
+		directMavenCentralRepos.forEach {
+			it.url = project.uri("https://maven-central.storage-download.googleapis.com/maven2/")
+		}
 	}
 }
 
