@@ -64,6 +64,13 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: python3 .github/scripts/client-test.py "$TARGET"
 
+      - name: Test server-attributed PvP damage in the Fabric client
+        if: matrix.target == '1.21.8-fabric'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          ALSOFT_DRIVERS: 'null'
+        run: xvfb-run -a bash .github/scripts/gradle-with-retry.sh :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon
+
       - name: Save Minecraft assets
         if: github.ref == 'refs/heads/main' && steps.assets.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
@@ -80,3 +87,4 @@ jobs:
             build/client-tests/*/*/client/logs/
             build/client-tests/*/*/client/crash-reports/
             build/client-tests/*/*/server/console.log
+            versions/1.21.8-fabric/build/run/clientGameTest/logs/

@@ -118,15 +118,45 @@ final class ClientScenarios {
 		require(track.isOpen() && audio.count() == firstLine + 1,
 				"Seek Mode opened a replacement audio line on escalation");
 
-		Object[] channels = client.onClient(client::channels);
-		int beforeDisconnect = track.flushCount();
-		server.command("kick @a Battle Music client test complete");
+		int afterJump = track.bytesWritten();
+		client.await("the Heavy section to loop on the same line", 10, () -> {
+			long position = frame(channelPlaying("regular.ogg"));
+			return track.bytesWritten() - afterJump > SEEK_FRAME * 2
+					&& position >= SEEK_FRAME && position < 2 * SEEK_FRAME;
+		});
+
+		// Make the ordinary end-of-combat fade much longer than the disable fade.
+		client.onClient(() -> {
+			RunningClient.field(client.config(), "fadeOutDurationSeconds").setDouble(client.config(), 30.0);
+			return null;
+		});
+		server.command("kill @e[type=minecraft:wither]", "kill @e[type=minecraft:creeper]");
+		client.await("the Heavy section to begin its combat fade", 15, () -> {
+			Object channel = channelPlaying("regular.ogg");
+			return channel != null && ((Number) call(channel, "getTargetGain")).floatValue() == 0f;
+		});
+		toggle("Enabled", "enabled", true, false);
 		awaitClosed(track);
-		require(track.flushCount() > beforeDisconnect && !track.wasDrained(),
+		toggle("Enabled", "enabled", false, true);
+		int restartedIndex = audio.count();
+		summonCreeper(3);
+		summonCreeper(5);
+		awaitCreepers(2);
+		RecordingAudioLine restarted = awaitTrack("regular.ogg", restartedIndex);
+		client.await("a fresh fight to play the Regular section again", 10, () -> {
+			long position = frame(channelPlaying("regular.ogg"));
+			return restarted.bytesWritten() > SEEK_FRAME * 2 && position >= 0 && position < SEEK_FRAME;
+		});
+
+		Object[] channels = client.onClient(client::channels);
+		int beforeDisconnect = restarted.flushCount();
+		server.command("kick @a Battle Music client test complete");
+		awaitClosed(restarted);
+		require(restarted.flushCount() > beforeDisconnect && !restarted.wasDrained(),
 				"Disconnect must discard queued audio");
 		client.await("the old player to be cleared after disconnect", 20, () -> client.player() == null);
 		require(audio.openLines().isEmpty(), "A playback line survived disconnect");
-		require(audio.count() == firstLine + 1, "Playback restarted during disconnect");
+		require(audio.count() == restartedIndex + 1, "Playback restarted during disconnect");
 		for (Object channel : channels) {
 			require(call(channel, "getLoaded") == null && gain(channel) == 0f,
 					"Disconnect must clear both playback channels");

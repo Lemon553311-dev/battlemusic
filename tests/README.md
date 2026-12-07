@@ -41,7 +41,8 @@ or NeoForge client and joins a matching vanilla server over loopback.
   blocks detection while line of sight is required, and that moving a Wither
   in range triggers Heavy.
 - Decode real Vorbis audio and verify Regular and Heavy output, overlapping
-  crossfade, fade after combat, and the same-track Seek Mode transition.
+  crossfade, fade after combat, and both looping sections of a Seek Mode song. Disable during a long fade
+  and start a fresh encounter in the Regular section.
 - Disconnect mid-playback and check that both channels clear and the line
   flushes and closes.
 
@@ -55,8 +56,20 @@ python3 .github/scripts/client-test.py 1.21.8-fabric
 Each run gets its own config, music, and world under
 `build/client-tests/<target>/`. GitHub Actions attaches the client and
 server logs on failure. The harness records PCM at the Java Sound line.
-The physical audio device, visual HUD quality, and multiplayer PvP still
-need separate coverage.
+Physical audio output and visual HUD quality remain outside these assertions.
 
-The original Fabric 1.21.8 GameTest can also be run locally with
-`./gradlew :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon`.
+### Fabric 1.21.8 PvP GameTest
+
+The Fabric 1.21.8 client job also runs an integrated server. A server-side
+Fabric fake player supplies the attacker for a six-HP hit beyond melee range.
+The victim is a real Minecraft client. The test waits for the remote player
+and absorption hearts to sync, then checks that losing six absorption HP
+starts Heavy playback at full health and that the PvP timeout closes the line.
+This covers server-to-client damage attribution with a simulated attacker.
+Legacy melee heuristics and timeout refreshes are exercised in JUnit.
+
+```sh
+xvfb-run -a bash ./gradlew :1.21.8-fabric:runClientGameTest --configure-on-demand --no-daemon
+```
+
+The GameTest log is in `versions/1.21.8-fabric/build/run/clientGameTest/logs/`.

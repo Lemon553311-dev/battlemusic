@@ -60,6 +60,33 @@ class PlayerDamageTrackerTest {
 	}
 
 	@Test
+	void absorbedPlayerDamageCountsTowardTheThreshold() {
+		self.setAbsorptionAmount(8f);
+		tracker.update(self, world, 1);
+		self.setLastDamageSource(new DamageSource(foe));
+		self.setAbsorptionAmount(2f);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
+	void mixedAbsorptionAndHealthCountOnceAndExpiringHeartsDoNotCount() {
+		self.setAbsorptionAmount(8f);
+		tracker.update(self, world, 1);
+		self.setAbsorptionAmount(4f);
+		swingAt(2); // absorption changed without a hit
+		assertEquals(0.0, tracker.getRecentDamageHp());
+		self.setAbsorptionAmount(0f);
+		self.setHealth(18f);
+		self.hurtTime = 10;
+		tracker.update(self, world, 3);
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
 	void maskedHitCountsNominalOneHp() {
 		tracker.update(self, world, 1);
 		foe.swinging = true;

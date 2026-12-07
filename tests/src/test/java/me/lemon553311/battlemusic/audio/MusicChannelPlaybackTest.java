@@ -97,12 +97,37 @@ class MusicChannelPlaybackTest {
 		});
 		assertTrue(channel.start(corrupt, false, -1, 0));
 
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-		while (!channel.isFinished() && System.nanoTime() < deadline) Thread.sleep(5);
-		assertTrue(channel.isFinished(), "invalid Vorbis playback failed to terminate");
+		awaitFinished();
 		assertFalse(MusicLibrary.isPlayable(corrupt));
 		assertEquals(1, lineRequested.getCount(), "invalid Vorbis requested a sound line");
 		assertFalse(channel.start(corrupt, false, -1, 0), "a blacklisted file was retried");
+	}
+
+	@Test
+	void invalidSplitLeavesTheSongPlayableInPlaylistMode() throws Exception {
+		Path song = temp.resolve("theme.ogg");
+		try (InputStream source = getClass().getResourceAsStream("/audio-fixtures/mono.ogg")) {
+			Files.copy(source, song);
+		}
+		RecordingAudioLine line = new RecordingAudioLine(false);
+		channel = new MusicChannel(engine, "test", info -> line);
+		assertTrue(channel.startSeek(song, 2.0, true, -1));
+		awaitFinished();
+		assertTrue(channel.hasInvalidSeekPoint());
+		assertTrue(MusicLibrary.isPlayable(song));
+		assertFalse(line.isOpen());
+
+		assertTrue(channel.start(song, false, -1, 0));
+		channel.fadeTo(1f, 0, false);
+		assertTrue(line.awaitClosed());
+		assertEquals(SAMPLE_RATE * 2, line.bytesWritten());
+		assertTrue(line.hasSignal());
+	}
+
+	private void awaitFinished() throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+		while (!channel.isFinished() && System.nanoTime() < deadline) Thread.sleep(5);
+		assertTrue(channel.isFinished(), "playback failed to terminate");
 	}
 
 	private RecordingAudioLine play(String fixture, boolean loop, long frame, double seconds,

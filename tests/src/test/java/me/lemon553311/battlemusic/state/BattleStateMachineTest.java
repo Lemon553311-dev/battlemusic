@@ -7,6 +7,8 @@ import me.lemon553311.battlemusic.audio.MusicLibrary;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.player.Player;
 import org.junit.jupiter.api.AfterEach;
@@ -14,8 +16,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -153,6 +158,22 @@ class BattleStateMachineTest {
 	}
 
 	@Test
+	void replacingAPlaylistFileDuringFadeStartsTheNewFileAtItsOwnOffset() throws Exception {
+		config.resumeWithinSeconds = 30;
+		config.fadeOutDurationSeconds = 30;
+		fadeOutOfHeavyBattle();
+		Files.write(heavyTrack, new byte[] {1, 2, 3});
+		player.setHealth(4f);
+		addAggressiveMob();
+		addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(heavyTrack, heavy.getLoaded(), "the old decoder still holds the original audio");
+		assertEquals(-1L, heavy.startFrame, "a replacement has no saved playback frame");
+		assertNull(regular.getLoaded());
+	}
+
+	@Test
 	void expiredResumeRequiresTheFullThresholdAndStartsFresh() {
 		fadeOutOfHeavyBattle();
 		tick();
@@ -192,6 +213,36 @@ class BattleStateMachineTest {
 		assertEquals(0f, regular.getTargetGain(), "PvP timeout should fade without mob grace");
 		tick();
 		assertNull(regular.getLoaded());
+	}
+
+	@Test
+	void smallPlayerHitRefreshesHotPvpButEnvironmentalDamageDoesNot() {
+		config.playerCombatTimeoutSeconds = 4;
+		config.playerDamageWindowSeconds = 0.5;
+		Player attacker = new Player();
+		tick(); // baseline
+		player.setHealth(14f);
+		player.hurtTime = 10;
+		player.setLastDamageSource(new DamageSource(attacker));
+		tick();
+		player.hurtTime = 0;
+		for (int i = 0; i < 15; i++) tick(); // the 10-tick damage window is empty
+
+		player.setHealth(13f);
+		player.setLastDamageSource(new DamageSource(attacker));
+		player.hurtTime = 10;
+		tick(); // last quarter-second of the initial timeout
+		player.hurtTime = 0;
+		tick();
+		assertEquals(1f, regular.getTargetGain(), "the second hit extended the original deadline");
+
+		player.setHealth(12f);
+		player.setLastDamageSource(new DamageSource(null));
+		player.hurtTime = 10;
+		for (int i = 0; i < 14; i++) tick();
+		assertEquals(1f, regular.getTargetGain());
+		tick();
+		assertEquals(0f, regular.getTargetGain(), "only the second player hit moved the deadline");
 	}
 
 	@Test
@@ -237,6 +288,56 @@ class BattleStateMachineTest {
 		assertNull(regular.getLoaded());
 		tick();
 		assertNull(regular.getLoaded(), "respawn must discard the previous battle's resume window");
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void disablingDuringTheCombatFadeStopsPromptlyAndDiscardsResume() {
+		config.fadeOutDurationSeconds = 30;
+		config.resumeWithinSeconds = 30;
+		fadeOutOfHeavyBattle();
+
+		config.enabled = false;
+		tick(); // longer than the 0.2-second disable fade
+		assertNull(regular.getLoaded(), "turning the mod off should stop a long combat fade");
+		config.enabled = true;
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded(), "disabling must discard the lower resume threshold");
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void disablingWhileIdleDiscardsTheCachedBossSurvey() {
+		WitherBoss boss = new WitherBoss();
+		tick(); // cache an empty survey
+		config.enabled = false;
+		tick();
+		world.addEntity(boss);
+		config.enabled = true;
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+	}
+
+	@Test
+	void bossOutlastsPvpTimeoutAndGetsMobGraceAfterItLeaves() {
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.REGULAR;
+		config.playerCombatTimeoutSeconds = 4;
+		beginPvpBattle();
+		tick();
+		assertEquals(regularTrack, regular.getLoaded());
+		WitherBoss boss = new WitherBoss();
+		world.addEntity(boss);
+		for (int i = 0; i < 20; i++) tick();
+		assertEquals(heavyTrack, heavy.getLoaded());
+		assertEquals(1f, heavy.getCurrentGain());
+
+		world.removeEntity(boss);
+		tick();
+		assertEquals(1f, heavy.getTargetGain(), "the boss held the fight after PvP expired");
+		tick();
+		assertEquals(0f, heavy.getTargetGain());
+		tick();
 		assertNull(heavy.getLoaded());
 	}
 
@@ -309,6 +410,7 @@ class BattleStateMachineTest {
 		private Path track;
 		private long startFrame;
 		private long playbackFrame;
+		private BasicFileAttributes fileVersion;
 		private int starts;
 		private boolean stopAtZero;
 		private boolean failNextSeek;
@@ -322,6 +424,11 @@ class BattleStateMachineTest {
 		public boolean start(Path track, boolean loop, long frame, double seconds) {
 			hardStop();
 			this.track = track;
+			try {
+				fileVersion = Files.readAttributes(track, BasicFileAttributes.class);
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
 			startFrame = frame;
 			playbackFrame = frame;
 			starts++;
@@ -356,6 +463,7 @@ class BattleStateMachineTest {
 			failed = false;
 		}
 
+		@Override public BasicFileAttributes getFileVersion() { return fileVersion; }
 		@Override public Path getLoaded() { return track; }
 		@Override public boolean isReady() { return track != null && !failed; }
 		@Override public boolean isFinished() { return track == null || failed; }

@@ -35,7 +35,7 @@ public class PlayerDamageTracker {
 	private static final double SCAN_INFLATE = 6.0;
 	// how long a melee/projectile threat stays fresh for attribution (~0.4s of lag)
 	private static final long LATENCY_TICKS = 8L;
-	// HP used when a hit landed (hurtTime edge) but absorption/regen hid the change
+	// HP used when a hit landed (hurtTime edge) but no loss of health or absorption was visible
 	private static final double NOMINAL_MASKED_HP = 1.0;
 	private static final double MAX_SINGLE_HIT_HP = 20.0;
 	// min horizontal speed^2 treated as real knockback, well above sprinting (~0.017)
@@ -50,6 +50,7 @@ public class PlayerDamageTracker {
 	private final Deque<DmgEvent> window = new ArrayDeque<>();
 
 	private float lastSelfHealth = Float.NaN;
+	private float lastAbsorption;
 	private int lastHurtTime = 0;
 	private long lastMeleeThreatTick = Long.MIN_VALUE / 2;
 	private long lastProjectileThreatTick = Long.MIN_VALUE / 2;
@@ -94,11 +95,13 @@ public class PlayerDamageTracker {
 		}
 
 		final float cur = player.getHealth();
+		final float absorption = player.getAbsorptionAmount();
 		final int hurt = player.hurtTime;
 
 		// first sighting: baselines only, no detection
 		if (Float.isNaN(lastSelfHealth)) {
 			lastSelfHealth = cur;
+			lastAbsorption = absorption;
 			lastHurtTime = hurt;
 			//? if >=1.19.4 {
 			lastDamageSource = player.getLastDamageSource();
@@ -122,7 +125,7 @@ public class PlayerDamageTracker {
 		// rising edge on hurtTime = a damage instance landed this tick. more reliable
 		// than diffing health (survives absorption / instant regen)
 		final boolean freshHit = hurt > lastHurtTime;
-		final float drop = Math.max(0f, lastSelfHealth - cur);
+		final float drop = Math.max(0f, lastSelfHealth - cur) + Math.max(0f, lastAbsorption - absorption);
 
 		if (freshHit && attributableToPlayer(player, now)) {
 			double amount = drop > 0.01f ? drop : NOMINAL_MASKED_HP;
@@ -136,6 +139,7 @@ public class PlayerDamageTracker {
 		}
 
 		lastSelfHealth = cur;
+		lastAbsorption = absorption;
 		lastHurtTime = hurt;
 
 		// expire window entries older than the configured window
