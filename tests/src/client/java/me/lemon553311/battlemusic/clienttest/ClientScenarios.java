@@ -238,18 +238,24 @@ final class ClientScenarios {
 			client.await("a nearby player", 15, () -> client.livingEntities("RemotePlayer").size() == 1);
 			quietForTicks(start, 25, "nearby player alone started PvP");
 			opponent.hit(1);
-			client.await("one point of player damage", 12, () -> health() == 19f && recentDamage() == 1.0);
+			// The hurt animation and updated health can arrive on separate ticks.
+			client.await("one point of player damage", 12, () -> recentDamage() > 0 && health() < 20f);
 			report.observe(client.onClient(client::snapshot));
+			require(client.onClient(() -> health() == 19f && recentDamage() == 1.0),
+					"First player hit should remove exactly 1 HP");
 			server.command("tp @a[tag=subject] 0.5 100 0.5");
 			quietForTicks(start, 15, "one hit met the two-point threshold");
 			opponent.hit(2);
+			client.await("the second player hit", 12, () -> recentDamage() > 1.0 && health() < 19f);
+			report.observe(client.onClient(client::snapshot));
+			require(client.onClient(() -> recentDamage() == 2.0 && health() == 18f), "PvP damage did not accumulate");
 			RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
-			require(client.onClient(() -> recentDamage() >= 2.0), "PvP damage did not accumulate");
 			server.command("tp @a[tag=subject] 0.5 100 0.5");
 			client.await("PvP timer to count down", 8, () -> combatLeft() > 0 && combatLeft() < 1.8);
 			opponent.hit(3);
-			client.await("third hit to refresh the timer", 8, () -> combatLeft() > 2.1 && health() == 17f);
+			client.await("third hit to refresh the timer", 8, () -> combatLeft() > 2.1 && health() < 18f);
 			report.observe(client.onClient(client::snapshot));
+			require(client.onClient(() -> health() == 17f), "Third player hit should remove exactly 1 HP");
 			awaitClosed(heavy);
 			require(client.onClient(() -> combatLeft() == 0.0), "PvP ended before its timeout");
 			server.command("kick @a[tag=!subject] Duel complete");
@@ -369,28 +375,40 @@ final class ClientScenarios {
 		quietForTicks(heavyIndex + 1, 20, "music reopened a line after combat ended");
 	}
 
+	private void checkLoop(RecordingAudioLine track, boolean heavy) throws Exception {
+		String section = heavy ? "Heavy" : "Regular";
+		try {
+			client.await(section + " to loop on the expected side of frame " + SEEK_FRAME, 15, () -> {
+				long frame = frame(channelPlaying("regular.ogg"));
+				return track.flushCount() == (heavy ? 1 : 0)
+						&& (heavy ? frame >= SEEK_FRAME && frame < 2 * SEEK_FRAME : frame >= 0 && frame < SEEK_FRAME)
+						&& track.sectionBytes() > SEEK_FRAME * 4
+						&& track.lowChunks() + track.highChunks() >= 4;
+			});
+		} finally {
+			report.observe(section + " Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes()
+					+ " flushes=" + track.flushCount() + " 440Hz blocks=" + track.lowChunks()
+					+ " 880Hz blocks=" + track.highChunks());
+		}
+		if (heavy) {
+			require(track.highChunks() >= 4 && track.lowChunks() == 0,
+					"Heavy must play only the 880 Hz section after the seek");
+		} else {
+			require(track.lowChunks() >= 4 && track.highChunks() == 0,
+					"Regular must play only the 440 Hz section before the seek");
+		}
+	}
+
 	private void testSeekModeAndDisconnect() throws Exception {
 		int firstLine = audio.count();
 		summonCreeper(3);
 		summonCreeper(5);
 		awaitCreepers(2);
 		RecordingAudioLine track = awaitTrack("regular.ogg", firstLine);
-		client.await("the Regular section to play past one section of PCM", 10, () -> {
-			Object channel = channelPlaying("regular.ogg");
-			long frame = frame(channel);
-			return track.sectionBytes() > SEEK_FRAME * 4 && frame >= 0 && frame < SEEK_FRAME
-					&& track.lowChunks() >= 4;
-		});
-
-		require(track.highChunks() == 0, "Regular PCM included the 880 Hz Heavy section");
-		report.observe("regular Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes());
+		checkLoop(track, false);
 		summonBoss(4);
 		awaitBossAt(4);
-		client.await("the decoder to jump into the Heavy section and flush queued Regular samples", 15,
-				() -> track.flushCount() == 1 && frame(channelPlaying("regular.ogg")) > SEEK_FRAME
-						&& track.sectionBytes() > SEEK_FRAME * 4 && track.highChunks() >= 4);
-		require(track.lowChunks() == 0, "Heavy PCM looped back into the 440 Hz Regular section");
-		report.observe("heavy Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes());
+		checkLoop(track, true);
 		require(track.isOpen() && audio.count() == firstLine + 1,
 				"Seek Mode opened a replacement audio line on escalation");
 

@@ -3,6 +3,7 @@ package me.lemon553311.battlemusic.detection;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
@@ -47,6 +48,38 @@ class AggroTrackerTest {
 		assertEquals(1, tracker.getAggroCount());
 		assertEquals(1, tracker.getLastInRangeCount());
 		assertEquals(1, tracker.getLastAggroSignalCount());
+	}
+
+	@Test
+	void pitchAndYawAreCheckedIndependently() {
+		TestMobs.HostileMob mob = hostileAt(10.0D);
+		mob.swinging = true;
+		mob.setXRot(90.0F);
+		tracker.update(player, world, 1);
+		assertEquals(0, tracker.getAggroCount(), "Swinging straight down should miss the player");
+
+		config.headAimChecksPitch = false;
+		mob.setYHeadRot(29.0F); // target yaw is 90, default tolerance is 60
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount(), "Disabling pitch must still enforce yaw");
+		config.headAimToleranceDegrees = 61.0D;
+		tracker.update(player, world, 3);
+		assertEquals(1, tracker.getAggroCount(), "The exact tolerance boundary should count");
+	}
+
+	@Test
+	void endermanAggroRequiresTheSyncedCreepyFlagWhenStationary() throws Exception {
+		// Only one spelling can be present on case-insensitive filesystems.
+		String name = System.getProperty("battleMusic.enderman");
+		Mob mob = (Mob) Class.forName("net.minecraft.world.entity.monster." + name)
+				.getDeclaredConstructor().newInstance();
+		mob.setPos(10.0D, 0.0D, 0.0D);
+		world.addEntity(mob);
+		tracker.update(player, world, 1);
+		assertEquals(0, tracker.getAggroCount());
+		mob.getClass().getMethod("setCreepy", boolean.class).invoke(mob, true);
+		tracker.update(player, world, 2);
+		assertEquals(1, tracker.getAggroCount());
 	}
 
 	@Test

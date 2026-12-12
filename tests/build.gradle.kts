@@ -47,9 +47,11 @@ dependencies {
 val testTarget = providers.gradleProperty("testTarget").orNull
 val targetProject = testTarget?.let { evaluationDependsOn(":$it") }
 val production = targetProject?.extensions?.getByType<SourceSetContainer>()?.getByName("main")?.java
-val game = testTarget?.substringBeforeLast('-')?.split('.')?.map(String::toInt)
+val testVersion = testTarget ?: rootProject.file("stonecutter.gradle.kts").useLines { lines ->
+	lines.first { it.trim().startsWith("stonecutter active ") }.substringAfter('"').substringBefore('"')
+}
+val game = testVersion.substringBeforeLast('-').split('.').map(String::toInt)
 fun atLeast(major: Int, minor: Int, patch: Int = 0): Boolean {
-	if (game == null) return major == 1
 	return compareValuesBy(game, listOf(major, minor, patch),
 		{ it[0] }, { it[1] }, { it.getOrElse(2) { 0 } }) >= 0
 }
@@ -107,6 +109,8 @@ tasks.named<JavaCompile>("compileJava") {
 
 tasks.named<Test>("test") {
 	useJUnitPlatform()
+	systemProperty("battleMusic.warden", atLeast(1, 19))
+	systemProperty("battleMusic.enderman", if (atLeast(26, 3)) "Enderman" else "EnderMan")
 	systemProperty("battleMusic.syncedDamage", atLeast(1, 19, 4))
 	inputs.property("testTarget", testTarget ?: "checkout")
 	testLogging {

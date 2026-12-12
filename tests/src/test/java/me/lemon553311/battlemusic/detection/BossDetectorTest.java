@@ -7,12 +7,14 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
+import net.minecraft.world.entity.monster.warden.Warden;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -41,6 +43,8 @@ class BossDetectorTest {
 
 	@Test
 	void extraIdsNormalized() {
+		// Elder Guardians would otherwise match the built-in mini-boss list.
+		config.includeMiniBosses = false;
 		config.extraBossIds = new ArrayList<>(Arrays.asList(
 				" Elder_Guardian ", "MOD:BOSS", "", "minecraft:wither", null));
 		BossDetector detector = new BossDetector(config);
@@ -49,6 +53,9 @@ class BossDetectorTest {
 		mob.setType(type("minecraft:elder_guardian"));
 		world.addEntity(mob);
 		assertTrue(detector.anyBossNearby(player, world, 11));
+		config.extraBossIds.clear();
+		detector.refreshExtraIds();
+		assertFalse(detector.anyBossNearby(player, world, 12), "Removal must invalidate the cached boss");
 	}
 
 	@Test
@@ -103,13 +110,27 @@ class BossDetectorTest {
 	}
 
 	@Test
-	void sameTickResultIsStable() {
+	void wardenUsesTheTargetVersionsBuiltInRules() {
+		// The stub exists for every target. No Warden code should survive on pre-1.19.
+		config.includeMiniBosses = false;
+		Warden warden = new Warden();
+		warden.setPos(5.0D, 0.0D, 0.0D);
+		world.addEntity(warden);
+		boolean supported = Boolean.getBoolean("battleMusic.warden");
+		assertEquals(supported, new BossDetector(config).anyBossNearby(player, world, 1));
+		assertEquals(supported, HostileStateSignals.isObviouslyAggressive(warden));
+	}
+
+	@Test
+	void emptySurveyIsCachedForTenTicks() {
 		BossDetector detector = new BossDetector(config);
+		assertFalse(detector.anyBossNearby(player, world, 11));
 		EnderDragon dragon = new EnderDragon();
 		dragon.setPos(10.0D, 0.0D, 0.0D);
 		world.addEntity(dragon);
-		assertTrue(detector.anyBossNearby(player, world, 11));
-		assertTrue(detector.anyBossNearby(player, world, 11));
+		assertFalse(detector.anyBossNearby(player, world, 11));
+		assertFalse(detector.anyBossNearby(player, world, 20));
+		assertTrue(detector.anyBossNearby(player, world, 21));
 	}
 
 	@Test

@@ -14,6 +14,33 @@ runner = runpy.run_path(str(Path(__file__).with_name("client-test.py")))
 
 
 class ClientRunnerTest(unittest.TestCase):
+    def test_compare_results(self):
+        names = ["old", "new"]
+        rows = [f"{name}\tPASS\t120\tobservations" for name in runner["SCENARIOS"]]
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), patch.dict(
+                "os.environ", {"GITHUB_STEP_SUMMARY": ""}):
+            root = Path(tmp)
+            compare = runner["compare_results"]
+            self.assertFalse(compare(root, names))
+            for name in names:
+                game = root / ("client-tests-" + name) / name / "run"
+                game.mkdir(parents=True)
+                (game / "events.tsv").write_text("\n".join(rows))
+                self.assertTrue(runner["report"](name, game))
+                unit = root / ("unit-tests-" + name) / "test-results" / "test"
+                unit.mkdir(parents=True)
+                xml = unit / "TEST-example.xml"
+                xml.write_text('<testsuite><testcase classname="A" name="check"/></testsuite>')
+            self.assertTrue(compare(root, names))
+            original = xml.read_text()
+            for bad in (original.replace("check", "different"), original.replace("/>", "><skipped/></testcase>"),
+                        original.replace("/>", "><failure/></testcase>"), "<testsuite/>"):
+                xml.write_text(bad)
+                self.assertFalse(compare(root, names))
+            xml.write_text(original)
+            (game / "results.xml").unlink()
+            self.assertFalse(compare(root, names))
+
     def test_matrix(self):
         jobs = runner["client_matrix"]()["include"]
         targets = [job["target"] for job in jobs]

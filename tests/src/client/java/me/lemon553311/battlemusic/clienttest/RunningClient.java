@@ -186,6 +186,7 @@ final class RunningClient {
 		result.append(" phase=").append(read(state, "phase"));
 		result.append(" aggro=").append(call(read(state, "aggro"), "getAggroCount"));
 		result.append(" pvpHP=").append(call(read(state, "damage"), "getRecentDamageHp"));
+		result.append(" pvpSeconds=").append(read(state, "playerCombatSecondsLeft"));
 		result.append(" grace=").append(read(state, "graceSecondsLeft"));
 		for (Object channel : channels()) {
 			result.append(" [").append(call(channel, "getLoaded"))
@@ -201,8 +202,9 @@ final class RunningClient {
 				&& screen() == null && overlay() == null);
 	}
 
-	// The swing packet resets the attack cooldown on legacy servers. Allow
-	// five ticks for the unarmed hit to recharge while the swing is visible.
+	// Legacy servers reset the attack cooldown on swing. A five-client-tick
+	// gap can be only four server ticks (0.848 HP instead of a full 1 HP).
+	// Allow for skew while keeping the observed swing fresh for attribution.
 	void prepareHit() throws Exception {
 		long start = onClient(() -> {
 			Class<?> hand = type("net.minecraft.world.InteractionHand");
@@ -214,7 +216,9 @@ final class RunningClient {
 			}
 			return ticks();
 		});
-		await("the unarmed attack cooldown", 10, () -> ticks() >= start + 5);
+		long sent = System.nanoTime();
+		await("the unarmed attack cooldown", 10, () -> ticks() >= start + 8
+				&& System.nanoTime() - sent >= TimeUnit.MILLISECONDS.toNanos(350));
 	}
 
 	void attack() throws Exception {

@@ -59,6 +59,65 @@ def client_matrix():
     return {"include": jobs}
 
 
+def compare_results(root, names):
+    """Compare actual test identities across runners, including skipped and missing cases."""
+    suites = {}
+    expected_units = set()
+    for target in names:
+        cases = {}
+        for path in (root / f"unit-tests-{target}").rglob("TEST-*.xml"):
+            for case in ET.parse(path).iter("testcase"):
+                key = case.attrib["classname"] + "." + case.attrib["name"]
+                cases[key] = key not in cases and not any(
+                    case.find(status) is not None for status in ("failure", "error", "skipped"))
+        suites[target] = cases
+        expected_units.update(cases)
+
+    lines = ["## Battle Music verification", "",
+             "| Target | JUnit passed | In-game passed | Scenario time | Problems |",
+             "|---|---:|---:|---:|---|"]
+    complete = True
+    for target, cases in suites.items():
+        problems = sorted(k for k in expected_units if not cases.get(k))
+        if not cases:
+            problems = ["No JUnit results"]
+        played = 0
+        seconds = 0.0
+        paths = list((root / f"client-tests-{target}").rglob("results.xml"))
+        if len(paths) != 1:
+            problems.append(f"Expected one game report, found {len(paths)}")
+        else:
+            suite = ET.parse(paths[0]).getroot()
+            if suite.get("name") != target or [c.get("name") for c in suite.findall("testcase")] != list(SCENARIOS):
+                problems.append("Unexpected game report or scenario list")
+            for case in suite.findall("testcase"):
+                if (case.findtext("system-out") or "").strip() and all(
+                        case.find(status) is None for status in ("failure", "error", "skipped")):
+                    played += 1
+                    seconds += float(case.attrib["time"])
+                else:
+                    problems.append(case.get("name", "Unnamed scenario"))
+        if problems:
+            complete = False
+            print(target, *problems, sep="\n  ")
+        details = ", ".join(problems[:3]) or "—"
+        if len(problems) > 3:
+            details += f" (+{len(problems) - 3} more)"
+        lines.append(f"| {target} | {sum(cases.values())}/{len(expected_units)} | {played}/{len(SCENARIOS)} "
+                     f"| {seconds:.1f} s | {details} |")
+    lines.extend(["", "Scenario time includes passed cases only. Download `client-tests-<target>` "
+                  "for state, PCM measurements and logs, or `unit-tests-<target>` for JUnit details."])
+    write_summary("\n".join(lines) + "\n")
+    return complete and bool(expected_units)
+
+
+def write_summary(summary):
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            out.write(summary)
+    print(summary)
+
+
 def get_json(url):
     with urlopen(url, timeout=60) as response:
         return json.load(response)
@@ -128,10 +187,7 @@ def report(target, workspace, error=""):
     ET.ElementTree(suite).write(workspace / "results.xml", encoding="utf-8", xml_declaration=True)
     summary = "\n".join(lines) + "\n"
     (workspace / "results.md").write_text(summary)
-    if os.getenv("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-            out.write(summary)
-    print(summary)
+    write_summary(summary)
     return not failures
 
 
@@ -210,7 +266,10 @@ def launch(target, workspace):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--matrix"]:
         print(json.dumps(client_matrix(), separators=(",", ":")))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--summary":
+        if not compare_results(Path(sys.argv[2]), targets()):
+            sys.exit("Incomplete or inconsistent results across targets")
     elif len(sys.argv) == 2 and sys.argv[1] in targets():
         run_client(sys.argv[1])
     else:
-        sys.exit("Usage: client-test.py TARGET or --matrix")
+        sys.exit("Usage: client-test.py TARGET or --matrix or --summary REPORT_DIRECTORY")

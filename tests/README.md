@@ -24,9 +24,12 @@ only controls editing.
 
 ## Reading a result
 
-Open **Build & Release** for the commit being tested. Each target has a
-build and unit-test job and a Minecraft job. The latter writes a scenario
-table to the job summary. Download the matching artifacts even on success.
+Open **Build & Release** for the commit being tested. The **Compare test
+results across all targets** job summarizes the actual XML reports and
+flags missing, skipped or different tests, even when counts happen to
+match. Each target has a build and unit-test job and a Minecraft job.
+The latter writes a scenario table to the job summary. Download the
+matching artifacts even on success.
 
 - `unit-tests-<target>` includes JUnit XML and the Gradle HTML report.
 - `client-tests-<target>` includes `results.xml`, `results.md`, the incremental
@@ -74,7 +77,8 @@ every possible combination of settings.
 `tests/build.gradle.kts` copies the selected target's actual Stonecutter
 source set into `build/generated-prod-slice`. The plain Java test module
 compiles those files against `src/stubs/java`. It exercises deterministic
-edge cases including projectile attribution, neutral mobs, aggro stickiness,
+edge cases including projectile attribution, neutral mobs, head pitch and yaw,
+Enderman and Warden signals, boss ID changes, aggro stickiness,
 PvP pools, pause, fade math, resume expiry, playlist selection, config repair
 and alert timing. Older versions without synchronized damage sources have
 explicit expectations for their nearby-attack heuristic. No cases are skipped.

@@ -94,9 +94,23 @@ jobs:
           path: release/*.jar
           if-no-files-found: error
 
+  verification:
+    name: Compare test results across all targets
+    needs: [targets, build, client-tests]
+    if: ${{ !cancelled() && needs.targets.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-tests-*'
+          path: reports
+      - name: Require matching JUnit cases and complete Minecraft reports
+        run: python3 .github/scripts/client-test.py --summary reports
+
   # Reuse the exact jars built by the successful matrix jobs.
   publish:
-    needs: [targets, build, client-tests]
+    needs: [targets, build, client-tests, verification]
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_test)
     strategy: *targets
     runs-on: ubuntu-latest
