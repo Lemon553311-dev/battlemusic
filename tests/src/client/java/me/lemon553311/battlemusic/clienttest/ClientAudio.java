@@ -14,14 +14,28 @@ import java.util.concurrent.TimeUnit;
 final class ClientAudio {
 	private final List<RecordingAudioLine> recordings = new CopyOnWriteArrayList<>();
 
+	final List<RecordingAudioLine> cues = new CopyOnWriteArrayList<>();
+
 	void record(Object[] channels) throws Exception {
 		for (Object channel : channels) {
-			Field factory = RunningClient.field(channel, "lineFactory");
-			Class<?> type = factory.getType();
-			Object replacement = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
-					(proxy, method, args) -> newLine());
-			factory.set(channel, replacement);
+			replace(RunningClient.field(channel, "lineFactory"), channel, this::newLine);
 		}
+		Class<?> oneShot = Class.forName("me.lemon553311.battlemusic.lasttotem.OneShotSound",
+				true, channels[0].getClass().getClassLoader());
+		replace(oneShot.getDeclaredField("lineFactory"), null, () -> {
+			RecordingAudioLine line = new RecordingAudioLine(false);
+			cues.add(line);
+			return line;
+		});
+	}
+
+	private void replace(Field factory, Object owner, java.util.function.Supplier<SourceDataLine> line)
+			throws Exception {
+		Class<?> type = factory.getType();
+		Object replacement = Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type},
+				(proxy, method, args) -> line.get());
+		factory.setAccessible(true);
+		factory.set(owner, replacement);
 	}
 
 	private SourceDataLine newLine() {

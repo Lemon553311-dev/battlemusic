@@ -43,10 +43,12 @@ final class Opponent implements AutoCloseable {
 			try {
 				RunningClient client = RunningClient.awaitStartup(instrumentation);
 				client.connect(port);
+				client.awaitWorld();
 				Files.createFile(workspace.resolve("joined"));
 				for (int i = 1; i <= 3; i++) {
 					Path signal = workspace.resolve("attack-" + i);
 					client.await("the next attack", 90, () -> Files.exists(signal));
+					client.prepareHit();
 					client.onClient(() -> {
 						client.attack();
 						return null;

@@ -84,6 +84,10 @@ def run_client(target):
     try:
         launch(target, workspace)
     except Exception:
+        opponent = workspace / "opponent.log"
+        if opponent.exists():
+            print("Last lines from the second Minecraft client")
+            print("\n".join(opponent.read_text(errors="replace").splitlines()[-35:]))
         report(target, workspace, traceback.format_exc())
         raise
     if not report(target, workspace):

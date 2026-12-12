@@ -172,6 +172,14 @@ final class ClientScenarios {
 		client.await("full health", 10, () -> health() == 20f);
 	}
 
+	private void checkCue(int index) throws Exception {
+		client.await("exactly one decoded alert", 8, () -> audio.cues.size() == index + 1);
+		RecordingAudioLine cue = audio.cues.get(index);
+		awaitClosed(cue);
+		require(cue.hasSignal() && cue.wasDrained(), "Alert must play audible PCM through the end");
+		report.observe("alert bytes=" + cue.bytesWritten() + " " + cue.getFormat());
+	}
+
 	private void testLowHealthAndLastHeart() throws Exception {
 		toggle("Last Heart Standing", "lastHeartEnabled", false, true);
 		server.command("gamemode survival @a");
@@ -184,6 +192,7 @@ final class ClientScenarios {
 		awaitClosed(regular);
 		heal();
 		client.await("the Last Heart HUD to finish rendering", 12, () -> !flashing("lastHeart"));
+		checkCue(0);
 		require(heavy.isOpen() && client.onClient(() -> gain(channelPlaying("heavy.ogg")) == 1f),
 				"Heavy must stay latched after healing");
 		server.command("kill @e[type=minecraft:creeper]");
@@ -211,6 +220,7 @@ final class ClientScenarios {
 		awaitTotems(1);
 		client.await("damage-gated totem flash", 10, () -> health() < 20 && flashing("lastTotem"));
 		client.await("the Last Totem HUD to finish rendering", 12, () -> !flashing("lastTotem"));
+		checkCue(1);
 		require(audio.count() == start, "Non-player damage started PvP music");
 		server.command("clear @a minecraft:totem_of_undying");
 		awaitTotems(0);
@@ -220,7 +230,7 @@ final class ClientScenarios {
 
 	private void testPvp() throws Exception {
 		int start = audio.count();
-		server.command("tag @a add subject");
+		server.command("tag @a add subject", "spawnpoint @a 0 100 0");
 		try (Opponent opponent = new Opponent(workspace)) {
 			client.await("second client to join (see opponent.log)", 220, opponent::ready);
 			server.command("gamemode survival @a", "tp @a[tag=subject] 0.5 100 0.5",
@@ -229,6 +239,8 @@ final class ClientScenarios {
 			quietForTicks(start, 25, "nearby player alone started PvP");
 			opponent.hit(1);
 			client.await("one point of player damage", 12, () -> health() == 19f && recentDamage() == 1.0);
+			report.observe(client.onClient(client::snapshot));
+			server.command("tp @a[tag=subject] 0.5 100 0.5");
 			quietForTicks(start, 15, "one hit met the two-point threshold");
 			opponent.hit(2);
 			RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);

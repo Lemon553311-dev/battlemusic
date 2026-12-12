@@ -18,7 +18,7 @@ jobs:
     name: Minecraft ${{ matrix.target }}
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 12
       matrix: ${{ fromJSON(inputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35

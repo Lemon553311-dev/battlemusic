@@ -196,18 +196,32 @@ final class RunningClient {
 		return result.toString();
 	}
 
+	void awaitWorld() throws Exception {
+		await("the opponent's loading screen to close", 60, () -> player() != null && ticks() >= 60
+				&& screen() == null && overlay() == null);
+	}
+
+	// The swing packet resets the attack cooldown on legacy servers. Allow
+	// five ticks for the unarmed hit to recharge while the swing is visible.
+	void prepareHit() throws Exception {
+		long start = onClient(() -> {
+			Class<?> hand = type("net.minecraft.world.InteractionHand");
+			try {
+				call(player(), "swing", new Class<?>[] {hand}, hand.getField("MAIN_HAND").get(null));
+			} catch (NoSuchMethodException newerAnimation) {
+				// The newer protocol sends the animation with the attack.
+				type("net.minecraft.world.entity.LivingEntity").getMethod("isSwinging");
+			}
+			return ticks();
+		});
+		await("the unarmed attack cooldown", 10, () -> ticks() >= start + 5);
+	}
+
 	void attack() throws Exception {
 		List<Object> players = livingEntities("RemotePlayer");
 		require(players.size() == 1, "Expected exactly one opponent, found " + players);
 		Object target = players.get(0);
-		// Older targets use nearby swings for attribution. Newer clients send
-		// the animation with the attack and no longer have swing(hand).
-		Class<?> hand = type("net.minecraft.world.InteractionHand");
-		try {
-			call(player(), "swing", new Class<?>[] {hand}, hand.getField("MAIN_HAND").get(null));
-		} catch (NoSuchMethodException newerAnimation) {
-			type("net.minecraft.world.entity.LivingEntity").getMethod("isSwinging");
-		}
+		System.out.println("[client-test] attack at tick " + ticks() + " from " + player() + " to " + target);
 		call(read(minecraft, "gameMode"), "attack",
 				new Class<?>[] {type("net.minecraft.world.entity.player.Player"),
 						type("net.minecraft.world.entity.Entity")}, player(), target);

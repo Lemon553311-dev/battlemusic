@@ -9,6 +9,7 @@ import org.lwjgl.system.MemoryUtil;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
+import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -28,6 +29,14 @@ import static org.lwjgl.system.MemoryUtil.NULL;
  */
 public final class OneShotSound {
 	private OneShotSound() {}
+
+	@FunctionalInterface
+	private interface LineFactory {
+		SourceDataLine get(DataLine.Info info) throws LineUnavailableException;
+	}
+
+	// Keep the device boundary replaceable just like MusicChannel's output.
+	private static LineFactory lineFactory = info -> (SourceDataLine) AudioSystem.getLine(info);
 
 	private static final int SAMPLES_PER_CHUNK = 4096; // per channel
 	private static final String RESOURCE = "/assets/battlemusic/lts/LRS_StartSound.ogg";
@@ -111,7 +120,7 @@ public final class OneShotSound {
 
 			AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false); // signed, little-endian
 			DataLine.Info dlInfo = new DataLine.Info(SourceDataLine.class, format);
-			line = (SourceDataLine) AudioSystem.getLine(dlInfo);
+			line = lineFactory.get(dlInfo);
 			line.open(format);
 			line.start();
 
