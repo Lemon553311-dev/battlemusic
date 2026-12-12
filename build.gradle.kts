@@ -77,23 +77,6 @@ dependencies {
 	}
 }
 
-if (project.name == "1.21.8-fabric") {
-	val testModId = "battlemusic_client_tests"
-	fabricApi.configureTests {
-		createSourceSet.set(true)
-		modId.set(testModId)
-		enableGameTests.set(false)
-	}
-	sourceSets.named("gametest") {
-		// Stonecutter already resolves src/gametest from the shared source tree.
-		java.srcDir(rootProject.file("tests/src/fixtures/java"))
-		resources.srcDir(rootProject.file("tests/src/fixtures/resources"))
-	}
-	loom.runs.named("clientGameTest") {
-		systemProperties.put("fabric.client.gametest.modid", testModId)
-	}
-}
-
 java {
 	withSourcesJar()
 	sourceCompatibility = requiredJava

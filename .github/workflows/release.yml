@@ -25,43 +25,29 @@ env:
   ORG_GRADLE_PROJECT_ciToolchains: 'true'
 
 jobs:
-  # One job per Stonecutter target, in parallel.
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 -m unittest discover -s .github/scripts
+      - id: targets
+        run: echo "matrix=$(python3 .github/scripts/client-test.py --matrix)" >> "$GITHUB_OUTPUT"
+
+  client-tests:
+    needs: targets
+    uses: ./.github/workflows/client-tests.yml
+    with:
+      matrix: ${{ needs.targets.outputs.matrix }}
+
   build:
+    needs: targets
+    name: Build and unit-test ${{ matrix.target }}
     strategy: &targets
       fail-fast: false
-      max-parallel: 2
-      matrix:
-        target:
-          - 1.16.5-fabric
-          - 1.17.1-fabric
-          - 1.18.2-fabric
-          - 1.19.2-fabric
-          - 1.19.4-fabric
-          - 1.20.1-fabric
-          - 1.20.4-fabric
-          - 1.20.6-fabric
-          - 1.21.1-fabric
-          - 1.21.4-fabric
-          - 1.21.5-fabric
-          - 1.21.8-fabric
-          - 26.1.2-fabric
-          - 26.2-fabric
-          - 26.3-fabric
-          - 1.16.5-forge
-          - 1.17.1-forge
-          - 1.18.2-forge
-          - 1.19.2-forge
-          - 1.19.4-forge
-          - 1.20.1-forge
-          - 1.20.4-neoforge
-          - 1.20.6-neoforge
-          - 1.21.1-neoforge
-          - 1.21.4-neoforge
-          - 1.21.5-neoforge
-          - 1.21.8-neoforge
-          - 26.1.2-neoforge
-          - 26.2-neoforge
-          - 26.3-neoforge
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -74,9 +60,19 @@ jobs:
       - name: Build ${{ matrix.target }}
         # MOD_VERSION must be gated to tags: github.ref_name on a branch push is
         # the branch name. Empty -> build scripts fall back to mod.version.
-        run: bash .github/scripts/gradle-with-retry.sh ":${{ matrix.target }}:buildAndCollect" --configure-on-demand --no-daemon
+        run: bash .github/scripts/gradle-with-retry.sh ":${{ matrix.target }}:buildAndCollect" :tests:test "-PtestTarget=${{ matrix.target }}" --configure-on-demand --no-daemon
         env:
           MOD_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: unit-tests-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            tests/build/reports/tests/test/
+            tests/build/test-results/test/*.xml
 
       - name: Collect jars
         run: |
@@ -98,24 +94,9 @@ jobs:
           path: release/*.jar
           if-no-files-found: error
 
-  # Unit tests (plain JUnit, no game boot). Runs once, not per target.
-  # See tests/README.md. Add new suites under tests/src/test/java.
-  unit-tests:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: ./.github/actions/setup-build
-        with:
-          target: unit-tests
-          save-cache: 'true'
-
-      - name: Run unit tests
-        run: bash .github/scripts/gradle-with-retry.sh :tests:test --configure-on-demand --no-daemon
-
   # Reuse the exact jars built by the successful matrix jobs.
   publish:
-    needs: [build, unit-tests]
+    needs: [targets, build, client-tests]
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_test)
     strategy: *targets
     runs-on: ubuntu-latest

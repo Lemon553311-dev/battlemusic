@@ -6,8 +6,10 @@ import net.minecraft.world.phys.Vec3;
 public class Mob extends Entity {
 	public boolean swinging = false;
 
+	public boolean isSwinging() { return swinging; }
+
 	private float yHeadRot = 0.0F;
-	private float xRot = 0.0F;
+	public float xRot = 0.0F;
 
 	public float getYHeadRot() {
 		return yHeadRot;

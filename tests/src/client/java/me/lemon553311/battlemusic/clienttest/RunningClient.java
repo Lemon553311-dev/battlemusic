@@ -160,9 +160,57 @@ final class RunningClient {
 		return invoke(mod.getMethod("config"), null);
 	}
 
+	Object state() throws Exception {
+		return invoke(mod.getMethod("stateMachine"), null);
+	}
+
+	Object library() throws Exception {
+		return invoke(mod.getMethod("library"), null);
+	}
+
+	Object feature(String name) throws Exception {
+		Field field = mod.getDeclaredField(name);
+		field.setAccessible(true);
+		return field.get(null);
+	}
+
 	Object[] channels() throws Exception {
-		Object state = invoke(mod.getMethod("stateMachine"), null);
+		Object state = state();
 		return new Object[] {read(state, "regularChannel"), read(state, "heavyChannel")};
+	}
+
+	String snapshot() throws Exception {
+		Object state = state();
+		StringBuilder result = new StringBuilder();
+		result.append("player=").append(player() == null ? "absent" : ticks() + "t hp=" + call(player(), "getHealth"));
+		result.append(" phase=").append(read(state, "phase"));
+		result.append(" aggro=").append(call(read(state, "aggro"), "getAggroCount"));
+		result.append(" pvpHP=").append(call(read(state, "damage"), "getRecentDamageHp"));
+		result.append(" grace=").append(read(state, "graceSecondsLeft"));
+		for (Object channel : channels()) {
+			result.append(" [").append(call(channel, "getLoaded"))
+					.append(" frame=").append(call(channel, "getPlaybackFrame"))
+					.append(" gain=").append(call(channel, "getCurrentGain"))
+					.append(" target=").append(call(channel, "getTargetGain")).append("]");
+		}
+		return result.toString();
+	}
+
+	void attack() throws Exception {
+		List<Object> players = livingEntities("RemotePlayer");
+		require(players.size() == 1, "Expected exactly one opponent, found " + players);
+		Object target = players.get(0);
+		// Older targets use nearby swings for attribution. Newer clients send
+		// the animation with the attack and no longer have swing(hand).
+		Class<?> hand = type("net.minecraft.world.InteractionHand");
+		try {
+			call(player(), "swing", new Class<?>[] {hand}, hand.getField("MAIN_HAND").get(null));
+		} catch (NoSuchMethodException newerAnimation) {
+			type("net.minecraft.world.entity.LivingEntity").getMethod("isSwinging");
+		}
+		call(read(minecraft, "gameMode"), "attack",
+				new Class<?>[] {type("net.minecraft.world.entity.player.Player"),
+						type("net.minecraft.world.entity.Entity")}, player(), target);
 	}
 
 	List<Object> livingEntities(String simpleName) throws Exception {

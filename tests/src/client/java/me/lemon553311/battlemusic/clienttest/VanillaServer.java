@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.concurrent.TimeUnit;
 
-/** Drives the real single-client server session through vanilla console commands. */
+/** Drives the real server session through vanilla console commands. */
 final class VanillaServer implements AutoCloseable {
 	private final Process process;
 	private final BufferedWriter console;
@@ -25,15 +25,23 @@ final class VanillaServer implements AutoCloseable {
 		console = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
 	}
 
-	void awaitReady() throws Exception {
+	void awaitReady(boolean modern) throws Exception {
 		awaitLog("For help, type", 180);
-		command("gamerule doMobSpawning false", "gamerule doDaylightCycle false",
-				"gamerule doWeatherCycle false", "difficulty normal",
-				"gamerule minecraft:spawn_mobs false", "forceload add -23 -23 23 23");
+		if (modern) {
+			command("gamerule minecraft:spawn_mobs false", "gamerule minecraft:natural_health_regeneration false",
+					"gamerule minecraft:advance_time false", "gamerule minecraft:pvp true");
+		} else {
+			command("gamerule doMobSpawning false", "gamerule naturalRegeneration false",
+					"gamerule doDaylightCycle false");
+		}
+		command("difficulty normal", "forceload add -23 -23 23 23");
 	}
 
 	void command(String... commands) throws Exception {
-		for (String command : commands) write(command);
+		for (String command : commands) {
+			System.out.println("[client-test] > " + command);
+			write(command);
+		}
 		String marker = "client-test-command-" + ++sequence + "-completed";
 		write("say " + marker);
 		awaitLog(marker, 25);

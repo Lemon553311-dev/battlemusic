@@ -11,6 +11,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import tomllib
+import traceback
+from xml.etree import ElementTree as ET
 from urllib.request import urlopen
 
 
@@ -18,9 +21,32 @@ ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
 
+# Independent contract. A new scenario is required on every target. A clean
+# process exit with missing, reordered or duplicate results is still a failure.
+SCENARIOS = (
+    "startup", "enabled-and-radius", "optional-and-custom-bosses",
+    "threshold-los-crossfade", "swarm-and-resume", "song-controls-and-recovery",
+    "low-health-and-last-heart", "last-totem", "pvp", "death-and-respawn",
+    "invalid-seek", "seek-and-disconnect",
+)
+
+
 def targets():
     settings = (ROOT / "settings.gradle.kts").read_text()
-    return re.findall(r'^\s*version\("([^"]+-(?:fabric|forge|neoforge))",', settings, re.M)
+    declared = re.findall(r'^\s*version\("([^"]+)",\s*"([^"]+)"\)', settings, re.M)
+    names = [name for name, _ in declared]
+    properties = tomllib.loads((ROOT / "stonecutter.properties.toml").read_text())
+    pinned = {key for key, value in properties.items() if isinstance(value, dict) and "-" in key}
+    if not names or len(set(names)) != len(names) or set(names) != pinned:
+        raise ValueError(f"Empty, duplicate or unmatched Stonecutter targets: {set(names) ^ pinned}")
+    for name, version in declared:
+        if not re.fullmatch(r"[0-9.]+-(fabric|forge|neoforge)", name) or name.split("-")[0] != version:
+            raise ValueError(f"Invalid target {name} for Minecraft {version}")
+    return names
+
+
+def needs_egl(target):
+    return tuple(map(int, target.split("-")[0].split("."))) >= (26, 3)
 
 
 def client_matrix():
@@ -29,7 +55,7 @@ def client_matrix():
         version, loader = target.rsplit("-", 1)
         # The 26.x NeoForge targets use ModDevGradle, which has its own asset directory.
         cache = "neoformruntime" if version.startswith("26.") and loader == "neoforge" else "fabric-loom"
-        jobs.append({"target": target, "asset_cache": f"{cache}-{version}"})
+        jobs.append({"target": target, "asset_cache": f"{cache}-{version}", "sdl_egl": needs_egl(target)})
     return {"include": jobs}
 
 
@@ -54,6 +80,59 @@ def run_client(target):
     target_dir = ROOT / "build" / "client-tests" / target
     target_dir.mkdir(parents=True, exist_ok=True)
     workspace = Path(tempfile.mkdtemp(prefix="run-", dir=target_dir))
+    print(f"Testing {target} in {workspace}")
+    try:
+        launch(target, workspace)
+    except Exception:
+        report(target, workspace, traceback.format_exc())
+        raise
+    if not report(target, workspace):
+        raise RuntimeError(f"Incomplete or failed scenario results in {workspace}")
+
+
+def report(target, workspace, error=""):
+    events = workspace / "events.tsv"
+    rows = events.read_text().splitlines() if events.exists() else []
+    failure = workspace / "failure.txt"
+    if failure.exists():
+        error = failure.read_text() + error
+    suite = ET.Element("testsuite", name=target)
+    lines = [f"### Battle Music · {target}", "", "| Scenario | Result | Seconds |", "|---|---|---:|"]
+    failures = 0
+    for index, name in enumerate(SCENARIOS):
+        case = ET.SubElement(suite, "testcase", classname=target, name=name)
+        row = rows[index].split("\t", 3) if index < len(rows) else []
+        if (len(row) == 4 and row[0] == name and row[1] == "PASS"
+                and row[2].isdigit() and row[3].strip()):
+            seconds = f"{int(row[2]) / 1000:.3f}"
+            case.set("time", seconds)
+            ET.SubElement(case, "system-out").text = row[3]
+            lines.append(f"| {name} | PASS | {seconds} |")
+        else:
+            failures += 1
+            message = f"Expected PASS for {name}, got {row or 'no result'}"
+            ET.SubElement(case, "failure", message=message).text = error if failures == 1 else message
+            lines.append(f"| {name} | {'FAILED' if row else 'NOT COMPLETED'} | — |")
+    if len(rows) > len(SCENARIOS) or (error and not failures):
+        failures += 1
+        case = ET.SubElement(suite, "testcase", classname=target, name="runner")
+        ET.SubElement(case, "failure", message="Unexpected results or process failure").text = error or str(rows)
+        lines.append("| runner | FAILED | — |")
+    suite.set("tests", str(len(suite)))
+    suite.set("failures", str(failures))
+    ET.indent(suite)
+    ET.ElementTree(suite).write(workspace / "results.xml", encoding="utf-8", xml_declaration=True)
+    summary = "\n".join(lines) + "\n"
+    (workspace / "results.md").write_text(summary)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            out.write(summary)
+    print(summary)
+    return not failures
+
+
+def launch(target, workspace):
+    (workspace / "target").write_text(target)
     game = workspace / "client"
     config = game / "config"
     config.mkdir(parents=True)
@@ -63,7 +142,15 @@ def run_client(target):
         "bossRadius": 8,
         "detectionRadius": 12,
         "aggroMobCount": 2,
-        "heavyAggroMobCount": 15,
+        "heavyAggroMobCount": 3,
+        "resumeAggroMobCount": 1,
+        "resumeWithinSeconds": 20,
+        "includeMiniBosses": False,
+        "extraBossIds": ["cow"],
+        "heavyHealthThreshold": 8,
+        "playerDamageThresholdHp": 2,
+        "playerCombatTimeoutSeconds": 3,
+        "funUnlocked": True,
         "requireLineOfSight": False,
         "fadeInDurationSeconds": 0.2,
         "heavyCrossfadeSeconds": 0.7,
@@ -74,7 +161,7 @@ def run_client(target):
     }))
     fixtures = ROOT / "tests" / "src" / "fixtures" / "resources" / "audio-fixtures"
     for folder, name, fixture in [
-        ("Regular Battle", "regular.ogg", "mono.ogg"),
+        ("Regular Battle", "regular.ogg", "split.ogg"),
         ("Heavy Battle", "heavy.ogg", "stereo.ogg"),
     ]:
         playlist = game / "battlemusic" / folder
@@ -106,7 +193,7 @@ def run_client(target):
     subprocess.run(["jar", "cfm", workspace / "client-test.jar", manifest, "-C", classes, "."], check=True)
 
     environment = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", ALSOFT_DRIVERS="null")
-    if target.startswith("26.3-"):
+    if needs_egl(target):
         # SDL's GLX visual selection cannot find a matching visual on Xvfb.
         environment["SDL_VIDEO_FORCE_EGL"] = "1"
     subprocess.run([
@@ -114,8 +201,6 @@ def run_client(target):
         "bash", ".github/scripts/gradle-with-retry.sh", f":{target}:runClient",
         "--configure-on-demand", "--no-daemon", "--stacktrace", f"-PbattleMusicClientTest={workspace}",
     ], cwd=ROOT, env=environment, check=True)
-    if not (workspace / "passed").is_file():
-        raise RuntimeError(f"The client exited before finishing the scenarios. Logs are in {workspace}")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ package me.lemon553311.battlemusic.clienttest;
 
 import me.lemon553311.battlemusic.testing.RecordingAudioLine;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -15,12 +16,32 @@ final class ClientScenarios {
 	private final VanillaServer server;
 	private final ClientAudio audio = new ClientAudio();
 
-	ClientScenarios(RunningClient client, VanillaServer server) {
+	private final Path workspace;
+	private final ScenarioReport report;
+
+	ClientScenarios(RunningClient client, VanillaServer server, Path workspace) {
+		this.workspace = workspace;
+		this.report = new ScenarioReport(workspace, client, audio);
 		this.client = client;
 		this.server = server;
 	}
 
 	void run() throws Exception {
+		report.check("startup", this::setup);
+		report.check("enabled-and-radius", this::testEnabledAndBossRadius);
+		report.check("optional-and-custom-bosses", this::testOptionalAndCustomBosses);
+		report.check("threshold-los-crossfade", this::testMobThresholdAndCrossfade);
+		report.check("swarm-and-resume", this::testSwarmAndResume);
+		report.check("song-controls-and-recovery", this::testSongControlsAndRecovery);
+		report.check("low-health-and-last-heart", this::testLowHealthAndLastHeart);
+		report.check("last-totem", this::testLastTotem);
+		report.check("pvp", this::testPvp);
+		report.check("death-and-respawn", this::testDeathAndRespawn);
+		report.check("invalid-seek", this::testInvalidSeek);
+		report.check("seek-and-disconnect", this::testSeekModeAndDisconnect);
+	}
+
+	private void setup() throws Exception {
 		client.onClient(() -> {
 			audio.record(client.channels());
 			return null;
@@ -28,13 +49,248 @@ final class ClientScenarios {
 		server.command("fill -23 99 -23 23 99 23 minecraft:stone", "gamemode creative @a",
 				"tp @a 0.5 100 0.5");
 		client.await("the player to reach the test platform", 20, () -> coordinate(client.player(), "getY") >= 99);
-		testEnabledAndBossRadius();
-		testMobThresholdAndCrossfade();
-		testSeekModeAndDisconnect();
+		require(client.onClient(() -> call(client.library(), "regularCount").equals(1)
+				&& call(client.library(), "heavyCount").equals(1)), "Expected one fixture per folder");
+		report.observe(client.onClient(client::snapshot));
+	}
+
+	private void testOptionalAndCustomBosses() throws Exception {
+		int start = audio.count();
+		server.command("summon minecraft:ravager 4 100 0.5 {NoAI:1b,NoGravity:1b}");
+		client.await("the Ravager", 15, () -> client.livingEntities("Ravager").size() == 1);
+		quietForTicks(start, 20, "a disabled mini-boss started music");
+		toggle("Treat sub-bosses as bosses", "includeMiniBosses", false, true);
+		RecordingAudioLine mini = awaitTrack("heavy.ogg", start);
+		server.command("kill @e[type=minecraft:ravager]");
+		awaitClosed(mini);
+		toggle("Treat sub-bosses as bosses", "includeMiniBosses", true, false);
+
+		server.command("summon minecraft:cow 4 100 0.5 {NoAI:1b,NoGravity:1b}");
+		client.await("the configured custom boss", 15, () -> client.livingEntities("Cow").size() == 1);
+		RecordingAudioLine custom = awaitTrack("heavy.ogg", start + 1);
+		server.command("kill @e[type=minecraft:cow]");
+		awaitClosed(custom);
+	}
+
+	private void testSwarmAndResume() throws Exception {
+		toggle("Resume enabled", "battleResumeEnabled", false, true);
+		int start = audio.count();
+		summonCreeper(3);
+		summonCreeper(5);
+		awaitCreepers(2);
+		RecordingAudioLine regular = awaitTrack("regular.ogg", start);
+		summonCreeper(7);
+		awaitCreepers(3);
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start + 1);
+		awaitClosed(regular);
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(heavy);
+		client.await("the saved Heavy cursor", 10, () -> ((Number) read(client.state(), "resumeFrame")).longValue() >= 0);
+		long saved = client.onClient(() -> ((Number) read(client.state(), "resumeFrame")).longValue());
+		require(saved == heavy.getLongFramePosition() % 24000L, "Resume cursor differs from the played PCM");
+		summonCreeper(3);
+		awaitCreepers(1);
+		RecordingAudioLine resumed = awaitTrack("heavy.ogg", start + 2);
+		long opened = startFrame("heavy.ogg");
+		report.observe("saved=" + saved + " reopened=" + opened);
+		require(opened == saved, "A one-mob restart did not resume at the last played frame");
+		toggle("Resume enabled", "battleResumeEnabled", true, false);
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(resumed);
+	}
+
+	private long startFrame(String track) throws Exception {
+		return client.onClient(() -> ((Number) read(read(channelPlaying(track), "playback"), "startFrame")).longValue());
+	}
+
+	private void song(double weight, double volume, double offset, double split) throws Exception {
+		client.onClient(() -> {
+			Object config = client.config();
+			Object song = ((java.util.Map<?, ?>) read(config, "songSettings")).get("Regular Battle/regular.ogg");
+			RunningClient.field(song, "weight").set(song, weight);
+			RunningClient.field(song, "volume").set(song, volume);
+			RunningClient.field(song, "startSeconds").set(song, offset);
+			RunningClient.field(song, "seekSeconds").set(song, split);
+			RunningClient.field(config, "regularFolderVolume").set(config, volume);
+			call(client.state(), "onConfigChanged");
+			return null;
+		});
+	}
+
+	private RecordingAudioLine startPair(String expected) throws Exception {
+		int index = audio.count();
+		summonCreeper(3);
+		summonCreeper(5);
+		awaitCreepers(2);
+		return awaitTrack(expected, index);
+	}
+
+	private void testSongControlsAndRecovery() throws Exception {
+		song(0, 1, 0, 0.5);
+		RecordingAudioLine fallback = startPair("heavy.ogg");
+		require(client.onClient(() -> read(client.state(), "phase").toString().equals("REGULAR")),
+				"Weight-zero Regular should fall back to Heavy without escalating");
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(fallback);
+
+		Path track = client.onClient(() -> ((Path) call(client.library(), "getRootFolder"))
+				.resolve("Regular Battle/regular.ogg"));
+		byte[] original = Files.readAllBytes(track);
+		song(50, 0.5, 0.25, 0.5);
+		Files.write(track, new byte[] {1, 2, 3});
+		RecordingAudioLine recovery = startPair("heavy.ogg");
+		require(client.onClient(() -> call(client.library(), "playableRegularCount").equals(0)),
+				"Corrupt Vorbis remained eligible");
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(recovery);
+		Files.write(track, original);
+
+		RecordingAudioLine regular = startPair("regular.ogg");
+		require(startFrame("regular.ogg") == 6000L, "Start at 0.25s did not open at frame 6000");
+		client.await("quarter-volume PCM", 10, () -> gain(channelPlaying("regular.ogg")) == 1f
+				&& regular.lastPeak() > 850 && regular.lastPeak() < 1300);
+		report.observe("0.5 folder × 0.5 song peak=" + regular.lastPeak());
+		int before = regular.bytesWritten();
+		song(50, 1, 0, 0.5);
+		client.await("full-volume PCM on the same line", 10,
+				() -> regular.bytesWritten() > before && regular.lastPeak() > 3500);
+		report.observe("live full-volume peak=" + regular.lastPeak());
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(regular);
+	}
+
+	private boolean flashing(String feature) throws Exception {
+		return (Boolean) read(client.feature(feature), "animActive");
+	}
+
+	private float health() throws Exception {
+		return ((Number) call(client.player(), "getHealth")).floatValue();
+	}
+
+	private void heal() throws Exception {
+		server.command("effect give @a minecraft:instant_health 1 4 true");
+		client.await("full health", 10, () -> health() == 20f);
+	}
+
+	private void testLowHealthAndLastHeart() throws Exception {
+		toggle("Last Heart Standing", "lastHeartEnabled", false, true);
+		server.command("gamemode survival @a");
+		RecordingAudioLine regular = startPair("regular.ogg");
+		int next = audio.count();
+		require(!client.onClient(() -> flashing("lastHeart")), "Heart alert fired at full health");
+		server.command("effect give @a minecraft:instant_damage 1 1 true");
+		client.await("8 HP and Last Heart activation", 10, () -> health() == 8f && flashing("lastHeart"));
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", next);
+		awaitClosed(regular);
+		heal();
+		client.await("the Last Heart HUD to finish rendering", 12, () -> !flashing("lastHeart"));
+		require(heavy.isOpen() && client.onClient(() -> gain(channelPlaying("heavy.ogg")) == 1f),
+				"Heavy must stay latched after healing");
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(heavy);
+		toggle("Last Heart Standing", "lastHeartEnabled", true, false);
+	}
+
+	private void awaitTotems(int count) throws Exception {
+		client.await("inventory sample of " + count + " totems", 10,
+				() -> read(read(client.feature("lastTotem"), "edge"), "lastCount").equals(count));
+	}
+
+	private void testLastTotem() throws Exception {
+		toggle("Last Totem Standing", "lastTotemEnabled", false, true);
+		int start = audio.count();
+		server.command("give @a minecraft:totem_of_undying 2");
+		awaitTotems(2);
+		server.command("clear @a minecraft:totem_of_undying 1");
+		awaitTotems(1);
+		quietForTicks(start, 15, "inventory move started battle music");
+		require(!client.onClient(() -> flashing("lastTotem")), "Inventory move alone fired the alert");
+		server.command("give @a minecraft:totem_of_undying 1");
+		awaitTotems(2);
+		server.command("effect give @a minecraft:instant_damage 1 0 true", "clear @a minecraft:totem_of_undying 1");
+		awaitTotems(1);
+		client.await("damage-gated totem flash", 10, () -> health() < 20 && flashing("lastTotem"));
+		client.await("the Last Totem HUD to finish rendering", 12, () -> !flashing("lastTotem"));
+		require(audio.count() == start, "Non-player damage started PvP music");
+		server.command("clear @a minecraft:totem_of_undying");
+		awaitTotems(0);
+		heal();
+		toggle("Last Totem Standing", "lastTotemEnabled", true, false);
+	}
+
+	private void testPvp() throws Exception {
+		int start = audio.count();
+		server.command("tag @a add subject");
+		try (Opponent opponent = new Opponent(workspace)) {
+			client.await("second client to join (see opponent.log)", 220, opponent::ready);
+			server.command("gamemode survival @a", "tp @a[tag=subject] 0.5 100 0.5",
+					"tp @a[tag=!subject] 0.5 100 -1.5 0 0");
+			client.await("a nearby player", 15, () -> client.livingEntities("RemotePlayer").size() == 1);
+			quietForTicks(start, 25, "nearby player alone started PvP");
+			opponent.hit(1);
+			client.await("one point of player damage", 12, () -> health() == 19f && recentDamage() == 1.0);
+			quietForTicks(start, 15, "one hit met the two-point threshold");
+			opponent.hit(2);
+			RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
+			require(client.onClient(() -> recentDamage() >= 2.0), "PvP damage did not accumulate");
+			server.command("tp @a[tag=subject] 0.5 100 0.5");
+			client.await("PvP timer to count down", 8, () -> combatLeft() > 0 && combatLeft() < 1.8);
+			opponent.hit(3);
+			client.await("third hit to refresh the timer", 8, () -> combatLeft() > 2.1 && health() == 17f);
+			report.observe(client.onClient(client::snapshot));
+			awaitClosed(heavy);
+			require(client.onClient(() -> combatLeft() == 0.0), "PvP ended before its timeout");
+			server.command("kick @a[tag=!subject] Duel complete");
+		}
+		client.await("opponent to leave", 20, () -> client.livingEntities("RemotePlayer").isEmpty());
+		heal();
+	}
+
+	private double recentDamage() throws Exception {
+		return ((Number) call(read(client.state(), "damage"), "getRecentDamageHp")).doubleValue();
+	}
+
+	private double combatLeft() throws Exception {
+		return ((Number) read(client.state(), "playerCombatSecondsLeft")).doubleValue();
+	}
+
+	private void testDeathAndRespawn() throws Exception {
+		server.command("tp @a 0.5 100 0.5", "spawnpoint @a 0 100 0");
+		RecordingAudioLine regular = startPair("regular.ogg");
+		Object previous = client.onClient(client::player);
+		server.command("kill @a");
+		client.await("the death screen hold", 10, () -> (Boolean) read(client.state(), "playerWasDead"));
+		require(regular.isOpen(), "Death stopped music before the hold");
+		server.command("kill @e[type=minecraft:creeper]");
+		client.onClient(() -> call(previous, "respawn"));
+		client.await("new player after respawn", 15, () -> client.player() != null
+				&& client.player() != previous && health() > 0);
+		awaitClosed(regular);
+		require(regular.wasFlushed() && !regular.wasDrained(), "Respawn failed to discard old playback");
+		report.observe("respawn flushes=" + regular.flushCount());
+		server.command("gamemode creative @a", "tp @a 0.5 100 0.5");
+		quietForTicks(audio.count(), 20, "respawn restarted stale music");
+	}
+
+	private void testInvalidSeek() throws Exception {
+		toggle("Seek Mode", "seekMode", false, true);
+		song(50, 1, 0, 2.0);
+		int start = audio.count();
+		summonCreeper(3);
+		summonCreeper(5);
+		awaitCreepers(2);
+		client.await("invalid timestamp rejection and empty pool notice", 12, () ->
+				(Boolean) read(client.state(), "emptySeekNoticeShown")
+						&& ((java.util.Map<?, ?>) read(client.state(), "battleSeekPoints")).isEmpty());
+		quietForTicks(start, 25, "invalid split played audio or fell back to the playlist");
+		require(client.onClient(() -> call(client.library(), "playableRegularCount").equals(1)),
+				"Bad timestamp blacklisted a valid file");
+		server.command("kill @e[type=minecraft:creeper]");
+		client.await("the silent encounter to end", 15, () -> !(Boolean) read(client.state(), "battleActive"));
+		song(50, 1, 0, 0.5);
 	}
 
 	private void testEnabledAndBossRadius() throws Exception {
-		scenario("Settings enable and disable live playback. A Wither must be in range.");
 		summonBoss(4);
 		awaitBossAt(4);
 		quietForTicks(0, 20, "a nearby Wither played music while disabled");
@@ -59,7 +315,6 @@ final class ClientScenarios {
 	}
 
 	private void testMobThresholdAndCrossfade() throws Exception {
-		scenario("Mob count and line of sight gate Regular. A Wither crossfades to Heavy.");
 		int regularIndex = audio.count();
 		summonCreeper(3);
 		awaitCreepers(1);
@@ -81,7 +336,12 @@ final class ClientScenarios {
 		summonBoss(4);
 		awaitBossAt(4);
 		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
-		require(regular.isOpen(), "Regular should overlap Heavy during the configured crossfade");
+		client.await("overlapping gains in opposite directions", 8, () -> {
+			float outgoing = gain(channelPlaying("regular.ogg"));
+			float incoming = gain(channelPlaying("heavy.ogg"));
+			return regular.isOpen() && outgoing > 0 && incoming > 0 && Math.abs(outgoing + incoming - 1f) < 0.02f;
+		});
+		report.observe(client.onClient(client::snapshot));
 		awaitClosed(regular);
 		require(heavy.isOpen(), "Heavy playback must survive the end of the crossfade");
 
@@ -98,8 +358,6 @@ final class ClientScenarios {
 	}
 
 	private void testSeekModeAndDisconnect() throws Exception {
-		scenario("Seek Mode loops the Regular section, jumps within the same line, and stops on disconnect.");
-		toggle("Seek Mode", "seekMode", false, true);
 		int firstLine = audio.count();
 		summonCreeper(3);
 		summonCreeper(5);
@@ -108,13 +366,19 @@ final class ClientScenarios {
 		client.await("the Regular section to play past one section of PCM", 10, () -> {
 			Object channel = channelPlaying("regular.ogg");
 			long frame = frame(channel);
-			return track.bytesWritten() > SEEK_FRAME * 2 && frame >= 0 && frame < SEEK_FRAME;
+			return track.sectionBytes() > SEEK_FRAME * 4 && frame >= 0 && frame < SEEK_FRAME
+					&& track.lowChunks() >= 4;
 		});
 
+		require(track.highChunks() == 0, "Regular PCM included the 880 Hz Heavy section");
+		report.observe("regular Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes());
 		summonBoss(4);
 		awaitBossAt(4);
 		client.await("the decoder to jump into the Heavy section and flush queued Regular samples", 15,
-				() -> track.wasFlushed() && frame(channelPlaying("regular.ogg")) > SEEK_FRAME);
+				() -> track.flushCount() == 1 && frame(channelPlaying("regular.ogg")) > SEEK_FRAME
+						&& track.sectionBytes() > SEEK_FRAME * 4 && track.highChunks() >= 4);
+		require(track.lowChunks() == 0, "Heavy PCM looped back into the 440 Hz Regular section");
+		report.observe("heavy Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes());
 		require(track.isOpen() && audio.count() == firstLine + 1,
 				"Seek Mode opened a replacement audio line on escalation");
 
@@ -136,6 +400,7 @@ final class ClientScenarios {
 	private void toggle(String label, String setting, boolean before, boolean after) throws Exception {
 		client.onClient(() -> {
 			client.saveToggle(label, before, after);
+			report.observe(label + "=" + read(client.config(), setting));
 			require(Boolean.valueOf(after).equals(read(client.config(), setting)), label + " did not apply live");
 			require(client.savedSetting(setting) == after, label + " did not persist when reloaded from disk");
 			return null;
@@ -146,6 +411,8 @@ final class ClientScenarios {
 		long initial = client.onClient(client::ticks);
 		client.await("a quiet interval of " + ticks + " client world ticks", 15, () -> {
 			require(audio.count() == lines && audio.openLines().isEmpty(), problem);
+			require(!(Boolean) read(client.state(), "battleActive") || (Boolean) read(client.config(), "seekMode"),
+					problem + " (combat active with no sound)");
 			return client.ticks() - initial >= ticks;
 		});
 	}
@@ -154,6 +421,10 @@ final class ClientScenarios {
 		client.await(name + " to produce audible PCM", 20, () ->
 				audio.count() > index && audio.line(index).hasSignal());
 		RecordingAudioLine line = audio.line(index);
+		report.observe(name + " " + line.getFormat() + " bytes=" + line.bytesWritten() + " peak=" + line.lastPeak());
+		require(line.getFormat().getSampleRate() == 24000f && line.getFormat().getSampleSizeInBits() == 16
+				&& line.getFormat().getChannels() == (name.equals("heavy.ogg") ? 2 : 1)
+				&& !line.getFormat().isBigEndian(), "Wrong output PCM format for " + name);
 		require(client.onClient(() -> channelPlaying(name) != null), name + " was not the selected track");
 		require(line.isOpen(), name + " stopped before the test could observe playback");
 		return line;
@@ -210,9 +481,5 @@ final class ClientScenarios {
 
 	private static long frame(Object channel) throws Exception {
 		return channel == null ? -1 : ((Number) call(channel, "getPlaybackFrame")).longValue();
-	}
-
-	private static void scenario(String name) {
-		System.out.println("[client-test] " + name);
 	}
 }

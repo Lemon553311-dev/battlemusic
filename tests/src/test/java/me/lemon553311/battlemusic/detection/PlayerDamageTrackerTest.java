@@ -165,25 +165,25 @@ class PlayerDamageTrackerTest {
 	}
 
 	@Test
-	void syncedDamageSourceWinsOverNearbySwing() {
+	void nonPlayerSourceOverridesSwingOnlyWithSyncedSources() {
 		tracker.update(self, world, 1);
 		foe.swinging = true;
 		self.setLastDamageSource(new DamageSource(null));
 		self.setHealth(14.0F);
 		self.hurtTime = 10;
 		tracker.update(self, world, 2);
-		assertFalse(tracker.receivedThisTick());
+		assertEquals(!Boolean.getBoolean("battleMusic.syncedDamage"), tracker.receivedThisTick());
 	}
 
 	@Test
-	void syncedPlayerSourceWorksWithAttackerOutOfRange() {
+	void distantAttackerNeedsSyncedPlayerSource() {
 		tracker.update(self, world, 1);
 		foe.setPos(30.0D, 0.0D, 0.0D);
 		self.setLastDamageSource(new DamageSource(foe));
 		self.setHealth(14.0F);
 		self.hurtTime = 10;
 		tracker.update(self, world, 2);
-		assertTrue(tracker.isTriggered());
+		assertEquals(Boolean.getBoolean("battleMusic.syncedDamage"), tracker.isTriggered());
 	}
 
 	@Test

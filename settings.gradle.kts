@@ -65,7 +65,7 @@ pluginManagement {
 		// with the two plugins below: mixing Loom-family plugins in one script
 		// breaks Kotlin DSL accessor generation for every target.
 		id("dev.architectury.loom") version "1.17.494"
-		id("net.fabricmc.fabric-loom") version "1.17.21"   // build.fabric26.gradle.kts only
+		id("net.fabricmc.fabric-loom") version "1.20.1"   // build.fabric26.gradle.kts only
 		id("net.neoforged.moddev") version "2.0.147"      // build.neoforge26.gradle.kts only
 	}
 }
@@ -238,9 +238,11 @@ stonecutter {
 		version("26.1.2-fabric", "26.1.2").buildscript = "build.fabric26.gradle.kts"
 		version("26.2-fabric", "26.2").buildscript = "build.fabric26.gradle.kts"
 		version("26.3-fabric", "26.3").buildscript = "build.fabric26.gradle.kts"
+		version("26.4-fabric", "26.4").buildscript = "build.fabric26.gradle.kts"
 		version("26.1.2-neoforge", "26.1.2").buildscript = "build.neoforge26.gradle.kts"
 		version("26.2-neoforge", "26.2").buildscript = "build.neoforge26.gradle.kts"
 		version("26.3-neoforge", "26.3").buildscript = "build.neoforge26.gradle.kts"
+		version("26.4-neoforge", "26.4").buildscript = "build.neoforge26.gradle.kts"
 
 		vcsVersion = "1.21.8-fabric"
 	}
@@ -248,8 +250,6 @@ stonecutter {
 
 rootProject.name = "battlemusic"
 
-// Plain-Java unit tests (no Loom, no Minecraft boot). This module is NOT a
-// Stonecutter version: it compiles a raw slice of src/main/java (whose //?
-// files are valid Java as-is) against hand-written stubs, plus JUnit suites.
-// See tests/README.md. Runs on CI (:tests:test); runnable locally too.
+// Plain Java test module. CI passes -PtestTarget to exercise each Stonecutter
+// source set independently. See tests/README.md.
 include("tests")

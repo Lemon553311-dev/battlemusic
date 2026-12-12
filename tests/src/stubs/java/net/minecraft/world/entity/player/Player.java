@@ -6,6 +6,8 @@ import net.minecraft.world.entity.Entity;
 public class Player extends Entity {
 	public boolean swinging = false;
 
+	public boolean isSwinging() { return swinging; }
+
 	private float yHeadRot = 0.0F;
 
 	public float getYHeadRot() {

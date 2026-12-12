@@ -1,4 +1,4 @@
-// Build script for the non-obfuscated NeoForge targets (26.1.2, 26.2, 26.3).
+// Build script for the non-obfuscated NeoForge targets (26.1+).
 // ModDevGradle (NeoForge's own plugin) instead of Architectury Loom, which
 // can't build 26.1+ and must never share a script with another build plugin
 // (see settings.gradle.kts). Not a Loom fork: no modImplementation/remapJar,
@@ -10,7 +10,7 @@ plugins {
 	id("net.darkhax.curseforgegradle")
 }
 
-val mcVersion: String = project.name.substringBeforeLast("-neoforge") // "26.1.2", "26.2" or "26.3"
+val mcVersion: String = project.name.substringBeforeLast("-neoforge")
 
 val modVersion: String = System.getenv("MOD_VERSION")
 	?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
@@ -33,14 +33,12 @@ java {
 neoForge {
 	version = property("deps.neoforge") as String
 
-	// CI never runs the game, but without a runs block ModDevGradle registers
-	// no run task at all. Smoke test with:
-	//   ./gradlew :26.1.2-neoforge:runClient
+	// Used by the cross-loader client suite and local launches.
 	runs {
 		register("client") {
 			client()
 			gameDirectory = rootProject.file("run/$mcVersion-neoforge")
-			programArgument("--username=Dev")
+			if (!providers.gradleProperty("battleMusicClientTest").isPresent) programArgument("--username=Dev")
 		}
 	}
 }

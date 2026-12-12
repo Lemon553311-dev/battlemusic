@@ -42,14 +42,22 @@ dependencies {
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.5")
 }
 
-// Production slice: copy the game-boot-free sources raw. Stonecutter //?
-// files are valid Java as-is (else-branches live by default), which matches
-// the 1.21.8 API shape; the few 26.3 one-liner renames are covered by the
-// per-target CI compiles, not here. Generation (not a symlink) keeps this
-// working on Windows CI runners too.
+// CI consumes the same preprocessed source set as the target's compileJava.
+// Without a target the fast, game-free local task uses the checked-in source.
+val testTarget = providers.gradleProperty("testTarget").orNull
+val targetProject = testTarget?.let { evaluationDependsOn(":$it") }
+val production = targetProject?.extensions?.getByType<SourceSetContainer>()?.getByName("main")?.java
+val game = testTarget?.substringBeforeLast('-')?.split('.')?.map(String::toInt)
+fun atLeast(major: Int, minor: Int, patch: Int = 0): Boolean {
+	if (game == null) return major == 1
+	return compareValuesBy(game, listOf(major, minor, patch),
+		{ it[0] }, { it[1] }, { it.getOrElse(2) { 0 } }) >= 0
+}
+
 val prodSlice = layout.buildDirectory.dir("generated-prod-slice")
-val copyProdSlice = tasks.register<Copy>("copyProdSlice") {
-	from("../src/main/java") {
+val copyProdSlice = tasks.register<Sync>("copyProdSlice") {
+	if (targetProject != null) dependsOn(targetProject.tasks.named("compileJava"))
+	from(production ?: rootProject.file("src/main/java")) {
 		include(
 			"me/lemon553311/battlemusic/config/BattleMusicConfig.java",
 			"me/lemon553311/battlemusic/audio/AudioEngine.java",
@@ -64,6 +72,14 @@ val copyProdSlice = tasks.register<Copy>("copyProdSlice") {
 			"me/lemon553311/battlemusic/state/BattleStateMachine.java"
 		)
 	}
+	// EnderMan and Enderman cannot coexist on a case-insensitive filesystem.
+	if (atLeast(26, 3)) {
+		from("src/stubs/java") {
+			include("**/EnderMan.java")
+			rename("EnderMan.java", "Enderman.java")
+			filter { line -> line.replace("EnderMan", "Enderman") }
+		}
+	}
 	into(prodSlice)
 }
 
@@ -75,6 +91,7 @@ sourceSets {
 			// Everything else in src/main/java (bootstraps, screens, render
 			// features) is intentionally NOT compiled here.
 			srcDir("src/stubs/java")
+			if (atLeast(26, 3)) exclude("**/EnderMan.java")
 			srcDir(prodSlice)
 		}
 	}
@@ -90,6 +107,8 @@ tasks.named<JavaCompile>("compileJava") {
 
 tasks.named<Test>("test") {
 	useJUnitPlatform()
+	systemProperty("battleMusic.syncedDamage", atLeast(1, 19, 4))
+	inputs.property("testTarget", testTarget ?: "checkout")
 	testLogging {
 		events("failed")
 		exceptionFormat = TestExceptionFormat.FULL

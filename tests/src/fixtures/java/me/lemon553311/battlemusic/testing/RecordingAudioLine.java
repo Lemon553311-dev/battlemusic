@@ -23,6 +23,11 @@ public final class RecordingAudioLine implements SourceDataLine {
 	private volatile boolean running;
 	private volatile boolean drained;
 	private volatile int flushCount;
+	private volatile int lastPeak;
+	private volatile double lastFrequency;
+	private volatile int sectionBytes;
+	private volatile int lowChunks;
+	private volatile int highChunks;
 
 	public RecordingAudioLine(boolean holdOnSignal) {
 		this.holdOnSignal = holdOnSignal;
@@ -42,6 +47,25 @@ public final class RecordingAudioLine implements SourceDataLine {
 
 	@Override
 	public int write(byte[] pcm, int offset, int length) {
+		// Estimate the first channel's tone independently of the decoder cursor.
+		// Only classify sufficiently long audible blocks of the split fixture.
+		int peak = 0;
+		int crossings = 0;
+		int previous = 0;
+		for (int i = offset; i < offset + length; i += format.getFrameSize()) {
+			int sample = (pcm[i] & 255) | (pcm[i + 1] << 8);
+			if (previous <= 0 && sample > 0) crossings++;
+			peak = Math.max(peak, Math.abs(sample));
+			previous = sample;
+		}
+		int frames = length / format.getFrameSize();
+		lastPeak = peak;
+		lastFrequency = crossings * (double) format.getSampleRate() / frames;
+		if (frames >= 1024 && peak > 100) {
+			if (Math.abs(lastFrequency - 440) < 30) lowChunks++;
+			if (Math.abs(lastFrequency - 880) < 30) highChunks++;
+		}
+		sectionBytes += length;
 		bytesWritten += length;
 		if (!hasSignal()) {
 			for (int i = offset; i < offset + length; i++) {
@@ -69,6 +93,11 @@ public final class RecordingAudioLine implements SourceDataLine {
 	public boolean hasSignal() { return signalWritten.getCount() == 0; }
 	public boolean awaitSignal() throws InterruptedException { return signalWritten.await(5, TimeUnit.SECONDS); }
 	public boolean awaitClosed() throws InterruptedException { return closed.await(5, TimeUnit.SECONDS); }
+	public int lastPeak() { return lastPeak; }
+	public double lastFrequency() { return lastFrequency; }
+	public int sectionBytes() { return sectionBytes; }
+	public int lowChunks() { return lowChunks; }
+	public int highChunks() { return highChunks; }
 	public int bytesWritten() { return bytesWritten; }
 	public byte[] firstSignalChunk() { return firstSignalChunk.clone(); }
 	public boolean wasDrained() { return drained; }
@@ -76,7 +105,10 @@ public final class RecordingAudioLine implements SourceDataLine {
 	public int flushCount() { return flushCount; }
 
 	@Override public void drain() { drained = true; }
-	@Override public void flush() { flushCount++; }
+	@Override public void flush() {
+		sectionBytes = lowChunks = highChunks = 0;
+		flushCount++;
+	}
 	@Override public void stop() { running = false; }
 	@Override public void close() {
 		open = false;
