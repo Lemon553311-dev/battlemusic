@@ -59,8 +59,9 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | Threshold, visibility and fades | One Creeper stays below threshold, a wall blocks detection, two start Regular, both channels overlap during escalation and the final line fades closed |
 | Swarm and resume | Three attackers force Heavy, the recorded PCM cursor matches the saved frame, one attacker reopens the same track at that frame |
 | Song controls and recovery | Weight zero and invalid Vorbis force fallback, file replacement restores eligibility, start offset and live volume changes reach PCM |
-| Low health and Last Heart | A health drop causes Heavy and an alert, the HUD animation expires, healing leaves Heavy latched |
-| Last Totem | A damage-free inventory change stays quiet, a damage-associated two-to-one drop triggers a cue that finishes, unrelated damage stays out of PvP |
+| Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet. A corrupt PNG allows sound and a corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
+| Low HP warning | A health drop causes Heavy, loads the replacement landscape PNG and plays exactly one imported cue at half volume. The flash expires and healing leaves Heavy latched. |
+| One totem warning | An inventory move stays quiet. A damage-associated two-to-one drop selects the portrait PNG and plays the shared sound. Unrelated damage stays out of PvP. |
 | PvP | A second client joins the same server, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout |
 | Death and respawn | The death hold keeps audio open until a new player replaces the old one and the old line flushes |
 | Invalid seek | An out-of-range timestamp is rejected, the empty-pool notice is raised and the valid file stays playable |

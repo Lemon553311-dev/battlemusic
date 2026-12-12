@@ -16,13 +16,11 @@ final class ClientAudio {
 
 	final List<RecordingAudioLine> cues = new CopyOnWriteArrayList<>();
 
-	void record(Object[] channels) throws Exception {
+	void record(Object[] channels, Object warningSound) throws Exception {
 		for (Object channel : channels) {
 			replace(RunningClient.field(channel, "lineFactory"), channel, this::newLine);
 		}
-		Class<?> oneShot = Class.forName("me.lemon553311.battlemusic.lasttotem.OneShotSound",
-				true, channels[0].getClass().getClassLoader());
-		replace(oneShot.getDeclaredField("lineFactory"), null, () -> {
+		replace(RunningClient.field(warningSound, "lineFactory"), warningSound, () -> {
 			RecordingAudioLine line = new RecordingAudioLine(false);
 			cues.add(line);
 			return line;

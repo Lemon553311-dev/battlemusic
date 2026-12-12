@@ -3,8 +3,7 @@ package me.lemon553311.battlemusic;
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
-import me.lemon553311.battlemusic.lasttotem.LastTotemFeature;
-import me.lemon553311.battlemusic.lastheart.LastHeartFeature;
+import me.lemon553311.battlemusic.warning.WarningCues;
 import me.lemon553311.battlemusic.platform.Platform;
 import me.lemon553311.battlemusic.state.BattleStateMachine;
 
@@ -53,8 +52,7 @@ public class BattleMusicClient implements ClientModInitializer {
 	private static AudioEngine audioEngine;
 	private static MusicLibrary library;
 	private static BattleStateMachine stateMachine;
-	private static LastTotemFeature lastTotem;
-	private static LastHeartFeature lastHeart;
+	private static WarningCues warningCues;
 
 	//? if fabric {
 	@Override
@@ -82,14 +80,9 @@ public class BattleMusicClient implements ClientModInitializer {
 		audioEngine = new AudioEngine();
 		stateMachine = new BattleStateMachine(config, audioEngine, library);
 
-		// Secret, password-gated "Last Totem Standing" alert (off unless unlocked).
-		lastTotem = new LastTotemFeature(config);
-		lastTotem.init();
+		warningCues = new WarningCues(config, library.getRootFolder(), audioEngine);
+		warningCues.init();
 
-		lastHeart = new LastHeartFeature(config);
-		lastHeart.init();
-
-		// trying to figure out why tf it doesn't work
 		LOGGER.info("Battle Music initialised. Music folder: {} ({} regular, {} heavy track(s) found)",
 				library.getRootFolder(), library.regularCount(), library.heavyCount());
 		LOGGER.info("Battle Music config: enabled={}, debug={}, aggroMobCount={}, detectionRadius={}, "
@@ -108,6 +101,7 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	/** shutting down -> stop music, release resources */
 	public static void onClientStopping() {
+		if (warningCues != null) warningCues.reset();
 		if (stateMachine != null) stateMachine.reset();
 		if (audioEngine != null) audioEngine.shutdown();
 	}
@@ -121,6 +115,7 @@ public class BattleMusicClient implements ClientModInitializer {
 		boolean connected = packetListener != null && packetListener.getConnection().isConnected();
 		float musicVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
 				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
+		warningCues.onClientTick(client, connected);
 		stateMachine.onClientTick(connected ? client.player : null, connected ? client.level : null,
 				client.isPaused(), musicVolume,
 				() -> client.getMusicManager().stopPlaying());
@@ -128,6 +123,7 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	/** left a world/server -> stop the music */
 	public static void onDisconnect() {
+		if (warningCues != null) warningCues.reset();
 		if (stateMachine != null) stateMachine.reset();
 	}
 
@@ -152,12 +148,8 @@ public class BattleMusicClient implements ClientModInitializer {
 		return stateMachine;
 	}
 
-	public static LastHeartFeature lastHeart() {
-		return lastHeart;
-	}
-
 	public static void onHeavyFromLowHp() {
-		if (lastHeart != null) lastHeart.onHeavyFromLowHp();
+		if (warningCues != null) warningCues.onHeavyFromLowHp();
 	}
 
 	public static void showPlaybackProblem(LocalPlayer player, String message) {

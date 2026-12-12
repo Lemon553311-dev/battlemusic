@@ -1,7 +1,7 @@
-package me.lemon553311.battlemusic.lasttotem;
+package me.lemon553311.battlemusic.warning;
 
 /**
- * Damage-gated 2 -> 1 falling-edge detector behind the "Last Totem Standing"
+ * Damage-gated 2 -> 1 falling-edge detector behind the one-totem
  * alert. Pure logic, no Minecraft types: feed it the player's {@code hurtTime}
  * and total totem count every client tick; it returns true on ticks where the
  * alert should fire.

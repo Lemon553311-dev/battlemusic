@@ -252,6 +252,7 @@ final class RunningClient {
 		setScreen(screen);
 
 		Map<?, ?> categories = (Map<?, ?>) call(screen, "getCategorizedEntries");
+		if ("Enable warning cues".equals(label)) checkWarningTab(categories);
 		for (Object category : categories.values()) {
 			for (Object entry : (List<?>) category) {
 				Object fieldName = call(entry, "getFieldName");
@@ -265,6 +266,37 @@ final class RunningClient {
 			}
 		}
 		throw new AssertionError("The settings screen has no " + label + " entry");
+	}
+
+	private void checkWarningTab(Map<?, ?> categories) throws Exception {
+		boolean folderFound = false;
+		List<String> controls = new ArrayList<>(Arrays.asList("Enable warning cues", "Low HP warning",
+				"One totem left warning", "Cue volume", "Image size", "Start transparency",
+				"End transparency", "Transition (seconds)", "Hold (seconds)", "Final fade-out (seconds)"));
+		for (Map.Entry<?, ?> category : categories.entrySet()) {
+			String name = (String) call(category.getKey(), "getString");
+			require(!name.equals("Fun"), "Old password tab is still present");
+			if (!name.equals("Warning cues")) continue;
+			for (Object entry : (List<?>) category.getValue()) {
+				controls.remove(call(call(entry, "getFieldName"), "getString"));
+				if (!entry.getClass().getSimpleName().equals("TextListEntry")) continue;
+				Object component = read(entry, "text");
+				if (!call(component, "getString").toString().contains("Open battlemusic folder")) continue;
+				Object click = call(call(component, "getStyle"), "getClickEvent");
+				require(click != null, "Folder action has no click event");
+				String path;
+				if (click.getClass().getSimpleName().equals("OpenFile")) {
+					path = (String) call(click, "path");
+				} else {
+					require(call(click, "getAction").toString().equals("OPEN_FILE"), "Expected OPEN_FILE");
+					path = (String) call(click, "getValue");
+				}
+				folderFound = java.nio.file.Files.isSameFile(java.nio.file.Paths.get(path),
+						(java.nio.file.Path) call(library(), "getRootFolder"));
+			}
+		}
+		require(controls.isEmpty(), "Missing Warning cues controls " + controls);
+		require(folderFound, "Warning cues must open the music root");
 	}
 
 	private void press(Object button) throws Exception {

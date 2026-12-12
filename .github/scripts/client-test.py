@@ -26,7 +26,7 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 SCENARIOS = (
     "startup", "enabled-and-radius", "optional-and-custom-bosses",
     "threshold-los-crossfade", "swarm-and-resume", "song-controls-and-recovery",
-    "low-health-and-last-heart", "last-totem", "pvp", "death-and-respawn",
+    "warning-files", "low-hp-warning", "one-totem-warning", "pvp", "death-and-respawn",
     "invalid-seek", "seek-and-disconnect",
 )
 
@@ -210,7 +210,13 @@ def launch(target, workspace):
         "heavyHealthThreshold": 8,
         "playerDamageThresholdHp": 2,
         "playerCombatTimeoutSeconds": 3,
-        "funUnlocked": True,
+        "warningVolumePercent": 50,
+        "warningScalePercent": 60,
+        "warningStartTransparency": 60,
+        "warningEndTransparency": 20,
+        "warningTransitionSeconds": 0.6,
+        "warningHoldSeconds": 0.4,
+        "warningFadeSeconds": 0.5,
         "requireLineOfSight": False,
         "fadeInDurationSeconds": 0.2,
         "heavyCrossfadeSeconds": 0.7,

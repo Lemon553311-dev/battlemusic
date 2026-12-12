@@ -1,4 +1,4 @@
-package me.lemon553311.battlemusic.lasttotem;
+package me.lemon553311.battlemusic.warning;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

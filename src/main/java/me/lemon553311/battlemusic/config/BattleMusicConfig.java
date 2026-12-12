@@ -5,6 +5,7 @@ import me.lemon553311.battlemusic.platform.Platform;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -89,13 +90,17 @@ public class BattleMusicConfig {
 	/** Verbose [DBG] logging */
 	public boolean debug = false;
 
-	// ---- Secret "Fun" tab (password-gated) -------------------------------
-	/** Unlocks the tab; never enables anything by itself */
-	public boolean funUnlocked = false;
-	/** Sound + image flash on your last totem */
-	public boolean lastTotemEnabled = false;
-	/** Image flash when low HP alone forces heavy */
-	public boolean lastHeartEnabled = false;
+	// Warning cues. Transparency is a percentage, with 100 fully invisible.
+	public boolean warningCuesEnabled = false;
+	public boolean lowHpWarning = true;
+	public boolean oneTotemWarning = true;
+	public int warningScalePercent = 40;
+	public int warningStartTransparency = 80;
+	public int warningEndTransparency = 30;
+	public double warningTransitionSeconds = 3.0;
+	public double warningHoldSeconds = 0.0;
+	public double warningFadeSeconds = 1.0;
+	public int warningVolumePercent = 100;
 
 	// ---- Per-folder / per-song music controls ----------------------------
 	public boolean seekMode = false;
@@ -128,9 +133,20 @@ public class BattleMusicConfig {
 		try {
 			if (!Files.notExists(p)) {
 				String json = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
-				BattleMusicConfig cfg = GSON.fromJson(json, BattleMusicConfig.class);
+				JsonObject values = GSON.fromJson(json, JsonObject.class);
+				BattleMusicConfig cfg = GSON.fromJson(values, BattleMusicConfig.class);
 
 				if (cfg != null) {
+					// Carry over opted-in triggers once. Saving writes only the new settings.
+					if (!values.has("warningCuesEnabled")) {
+						boolean hp = oldSwitch(values, "lastHeartEnabled");
+						boolean totem = oldSwitch(values, "lastTotemEnabled");
+						if (hp || totem) {
+							cfg.warningCuesEnabled = true;
+							cfg.lowHpWarning = hp;
+							cfg.oneTotemWarning = totem;
+						}
+					}
 					cfg.clamp();
 					return cfg;
 				}
@@ -146,6 +162,10 @@ public class BattleMusicConfig {
 		BattleMusicConfig cfg = new BattleMusicConfig();
 		cfg.save();
 		return cfg;
+	}
+
+	private static boolean oldSwitch(JsonObject values, String name) {
+		return values.has(name) && values.get(name).isJsonPrimitive() && values.get(name).getAsBoolean();
 	}
 
 	public void save() {
@@ -190,6 +210,13 @@ public class BattleMusicConfig {
 		resumeAggroMobCount = (int) clampD(resumeAggroMobCount, 1, 200);
 		if (extraBossIds == null) extraBossIds = new ArrayList<>();
 		if (playerCombatMusicPool == null) playerCombatMusicPool = PvpMusicPool.HEAVY;
+		warningScalePercent = (int) clampD(warningScalePercent, 0, 100);
+		warningStartTransparency = (int) clampD(warningStartTransparency, 0, 100);
+		warningEndTransparency = (int) clampD(warningEndTransparency, 0, 100);
+		warningTransitionSeconds = clampD(warningTransitionSeconds, 0.0, 60.0);
+		warningHoldSeconds = clampD(warningHoldSeconds, 0.0, 60.0);
+		warningFadeSeconds = clampD(warningFadeSeconds, 0.0, 60.0);
+		warningVolumePercent = (int) clampD(warningVolumePercent, 0, 100);
 		regularFolderVolume = clampD(regularFolderVolume, 0.0, 2.0);
 		heavyFolderVolume = clampD(heavyFolderVolume, 0.0, 2.0);
 		if (songSettings == null) songSettings = new java.util.HashMap<>();

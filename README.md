@@ -14,6 +14,7 @@ This mod plays your music files during mob/PVP battles.
 - **PvP trigger:** Taking a set number damage from another player starts combat music. 
 - **Boss detection:** Triggers Heavy combat when bosses are in range, including optional mini-bosses (Elder Guardian, Ravager, Evoker, Piglin Brute) and any extra entity IDs configured.
 - **Battle resume:** if a new fight starts right after the last, it picks the track back up where it faded.
+- **Warning cues** can flash your own images and play a shared sound for low HP or one totem left.
 - **Configurable everything:** detection range, thresholds, fade times, pools, and more, editable in-game (req. ModMenu and Cloth Config) or via the JSON config.
 
 ## Dependencies
@@ -41,6 +42,26 @@ Add your music corresponding to the folder.
 In **Songs**, enable **Seek Mode** and set **Heavy starts at (seconds)** on any song you want to use, for example `42.5`. The mod picks one configured song from either folder. Regular combat loops from the beginning to the timestamp. Heavy combat jumps to that timestamp in the same song and loops through the end. Combat fade settings apply in both modes.
 
 The JSON equivalents are `"seekMode": true` and a numeric `"seekSeconds"` in the track's `songSettings` entry. Remove the timestamp to exclude that song from Seek Mode. Heavy Playlist is the default.
+
+## Warning cues
+
+1. Choose **Warning cues** in the settings and click **Open battlemusic folder**.
+2. Replace any of the three empty files directly in that folder. Keep the filenames below, including their extensions. Leave a file empty to skip that part of the warning.
+3. Turn on **Enable warning cues**, select the triggers you want and save. You can replace files while playing. The next warning picks up the changes.
+
+| File in `battlemusic/` | When it plays or appears |
+| --- | --- |
+| `low_hp.png` | Low health causes a battle to start in Heavy mode or switch to Heavy. **Heavy Battle → Heavy HP threshold** controls the health level. |
+| `one_totem.png` | Taking damage drops your total from two totems to one. Moving a totem without taking damage stays quiet. |
+| `warning_cue.ogg` | Either selected trigger plays this sound once. Use a mono or stereo Ogg Vorbis file. |
+
+Both images use the same controls. **Image size** fits the image inside a percentage of the screen and keeps its proportions. The default is 40%. The flash changes from 80% to 30% transparency over 3 seconds, holds for 0 seconds, then fades completely over 1 second. At 0% transparency the image is opaque. At 100% it is invisible.
+
+Set **Cue volume** to 0% for images only or **Image size** to 0% for sound only. Cue volume follows Minecraft's master volume independently of music volume. The mod creates missing placeholders at startup and leaves existing files untouched. No warning media is included.
+
+Use PNGs up to 64 MiB, 8,192 pixels per side and 16,777,216 pixels total. If a file cannot be decoded, check the game log for its filename. The other parts of the warning still work.
+
+Warning cues start disabled on new installs. Upgrading preserves previously enabled triggers. If you use `config/battlemusic.json`, set `warningCuesEnabled` to `true` and choose `lowHpWarning` and `oneTotemWarning` individually.
 
 ## Music play conditions
 

@@ -1,7 +1,7 @@
 package me.lemon553311.battlemusic.config;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
-import me.lemon553311.battlemusic.lasttotem.LastTotemFeature;
+import me.lemon553311.battlemusic.warning.WarningFiles;
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
 
 import me.shedaniel.clothconfig2.api.ConfigCategory;
@@ -87,6 +87,7 @@ public final class ClothConfigScreen {
 
 		// ---- Songs tab ----
 		buildSongsCategory(builder, eb, c);
+		buildWarningCategory(builder, eb, c);
 
 		// Detection
 		ConfigCategory detection = builder.getOrCreateCategory(txt("Detection"));
@@ -266,54 +267,83 @@ public final class ClothConfigScreen {
 				.setSaveConsumer(v -> c.resumeAggroMobCount = v)
 				.build());
 
-		// password-gated "Fun" tab; always just called "Fun" so it gives nothing away.
-		// the code only unlocks the tab, features stay off until toggled.
-		boolean funUnlocked = c.funUnlocked || c.lastTotemEnabled;
-		ConfigCategory secret = builder.getOrCreateCategory(txt("Fun"));
-		if (!funUnlocked) {
-			secret.addEntry(eb.startTextDescription(
-					txt("Got a code? Enter it below and click Save.")
-							.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-					.build());
-			secret.addEntry(eb.startStrField(txt("Code"), "")
-					.setDefaultValue("")
-					.setTooltip(txt("Enter a code and click Save."))
-					.setSaveConsumer(v -> {
-						if (v != null && v.trim().equalsIgnoreCase(LastTotemFeature.PASSWORD)) {
-							c.funUnlocked = true;
-						}
-					})
-					.build());
-		} else {
-			secret.addEntry(eb.startTextDescription(
-					txt("Secret extras. Everything here is off by default \u2014 flip on what you want.")
-							.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-					.build());
-
-			// Last Totem Standing: sound + image flash on your last totem.
-			secret.addEntry(eb.startTextDescription(
-					txt("Last Totem Standing \u2014 plays a sound and flashes an image when you drop to your last totem.")
-							.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-					.build());
-			secret.addEntry(eb.startBooleanToggle(txt("Last Totem Standing"), c.lastTotemEnabled)
-					.setDefaultValue(false)
-					.setTooltip(txt("Turn the Last Totem Standing alert on or off."))
-					.setSaveConsumer(v -> c.lastTotemEnabled = v)
-					.build());
-
-			// Last Heart Standing: image flash when low HP forces a heavy battle.
-			secret.addEntry(eb.startTextDescription(
-					txt("Last Heart Standing \u2014 flashes an image when a heavy battle starts because your health dropped to the heavy HP threshold (not from PvP, bosses, or swarms).")
-							.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-					.build());
-			secret.addEntry(eb.startBooleanToggle(txt("Last Heart Standing"), c.lastHeartEnabled)
-					.setDefaultValue(false)
-					.setTooltip(txt("Flash an image when low health forces a heavy battle. PvP-triggered heavy never shows it."))
-					.setSaveConsumer(v -> c.lastHeartEnabled = v)
-					.build());
-		}
-
 		return builder.build();
+	}
+
+	private static MutableComponent folderLink(String musicFolderPath, String label) {
+		//? if >=1.21.5 {
+		return txt(label).withStyle(s -> s
+				.withColor(ChatFormatting.AQUA)
+				.withUnderlined(true)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent.OpenFile(new java.io.File(musicFolderPath))));
+		//?} else {
+		/*return txt(label).withStyle(s -> s
+				.withColor(ChatFormatting.AQUA)
+				.withUnderlined(true)
+				.withClickEvent(new net.minecraft.network.chat.ClickEvent(
+						net.minecraft.network.chat.ClickEvent.Action.OPEN_FILE, musicFolderPath)));
+		*///?}
+	}
+
+	private static void buildWarningCategory(ConfigBuilder builder, ConfigEntryBuilder eb, BattleMusicConfig c) {
+		ConfigCategory tab = builder.getOrCreateCategory(txt("Warning cues"));
+		tab.addEntry(eb.startBooleanToggle(txt("Enable warning cues"), c.warningCuesEnabled)
+				.setDefaultValue(false)
+				.setTooltip(txt("Enable the selected image flashes and shared warning sound."))
+				.setSaveConsumer(v -> c.warningCuesEnabled = v).build());
+
+		tab.addEntry(eb.startTextDescription(txt("Replace the empty files directly in battlemusic. "
+				+ "Keep the exact names below. Leave a file empty to skip it. Your changes apply on the next warning."))
+				.build());
+		MusicLibrary library = BattleMusicClient.library();
+		if (library != null) {
+			String folder = library.getRootFolder().toAbsolutePath().toString();
+			tab.addEntry(eb.startTextDescription(folderLink(folder, "[ Open battlemusic folder ]")).build());
+		}
+		tab.addEntry(eb.startTextDescription(txt(WarningFiles.LOW_HP + "  •  Low HP image\n"
+				+ WarningFiles.ONE_TOTEM + "  •  One totem left image\n"
+				+ WarningFiles.SOUND + "  •  Shared Ogg Vorbis sound")
+				.withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
+		tab.addEntry(eb.startBooleanToggle(txt("Low HP warning"), c.lowHpWarning)
+				.setDefaultValue(true)
+				.setTooltip(txt("Triggers when low health starts or escalates a Heavy battle. "
+						+ "Set the Heavy HP threshold in the Heavy Battle tab."))
+				.setSaveConsumer(v -> c.lowHpWarning = v).build());
+		tab.addEntry(eb.startBooleanToggle(txt("One totem left warning"), c.oneTotemWarning)
+				.setDefaultValue(true)
+				.setTooltip(txt("Triggers when taking damage drops your totem count from two to one."))
+				.setSaveConsumer(v -> c.oneTotemWarning = v).build());
+
+		tab.addEntry(eb.startIntSlider(txt("Cue volume"), c.warningVolumePercent, 0, 100)
+				.setDefaultValue(100).setTextGetter(v -> txt(v + "%"))
+				.setTooltip(txt("Multiplies Minecraft's master volume. Set to 0% for images only."))
+				.setSaveConsumer(v -> c.warningVolumePercent = v).build());
+		tab.addEntry(eb.startTextDescription(txt("Image flash").withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
+		tab.addEntry(eb.startIntSlider(txt("Image size"), c.warningScalePercent, 0, 100)
+				.setDefaultValue(40).setTextGetter(v -> txt(v + "%"))
+				.setTooltip(txt("Fit the centered image within this share of the screen without stretching. "
+						+ "Set to 0% for sound only."))
+				.setSaveConsumer(v -> c.warningScalePercent = v).build());
+		tab.addEntry(eb.startIntSlider(txt("Start transparency"), c.warningStartTransparency, 0, 100)
+				.setDefaultValue(80).setTextGetter(v -> txt(v + "%"))
+				.setTooltip(txt("Transparency when the image first appears. 0% is opaque and 100% is invisible."))
+				.setSaveConsumer(v -> c.warningStartTransparency = v).build());
+		tab.addEntry(eb.startIntSlider(txt("End transparency"), c.warningEndTransparency, 0, 100)
+				.setDefaultValue(30).setTextGetter(v -> txt(v + "%"))
+				.setTooltip(txt("Transparency before the final fade to invisible."))
+				.setSaveConsumer(v -> c.warningEndTransparency = v).build());
+		tab.addEntry(eb.startDoubleField(txt("Transition (seconds)"), c.warningTransitionSeconds)
+				.setDefaultValue(3.0).setMin(0.0).setMax(60.0)
+				.setTooltip(txt("Time to move from start to end transparency. Zero skips the transition."))
+				.setSaveConsumer(v -> c.warningTransitionSeconds = v).build());
+		tab.addEntry(eb.startDoubleField(txt("Hold (seconds)"), c.warningHoldSeconds)
+				.setDefaultValue(0.0).setMin(0.0).setMax(60.0)
+				.setTooltip(txt("Time to stay at the end transparency before fading out."))
+				.setSaveConsumer(v -> c.warningHoldSeconds = v).build());
+		tab.addEntry(eb.startDoubleField(txt("Final fade-out (seconds)"), c.warningFadeSeconds)
+				.setDefaultValue(1.0).setMin(0.0).setMax(60.0)
+				.setTooltip(txt("Time to fade completely away. Zero removes the image immediately after the hold."))
+				.setSaveConsumer(v -> c.warningFadeSeconds = v).build());
 	}
 
 	// ===== Songs tab =====
@@ -347,21 +377,9 @@ public final class ClothConfigScreen {
 		// the path is a clickable link that opens the folder in the OS file browser
 		// (vanilla OPEN_FILE click event; sealed record API from 1.21.5)
 		final String musicFolderPath = lib.getRootFolder().toAbsolutePath().toString();
-		//? if >=1.21.5 {
-		MutableComponent folderLink = txt(musicFolderPath).withStyle(s -> s
-				.withColor(ChatFormatting.BLUE)
-				.withUnderlined(true)
-				.withClickEvent(new net.minecraft.network.chat.ClickEvent.OpenFile(new java.io.File(musicFolderPath))));
-		//?} else {
-		/*MutableComponent folderLink = txt(musicFolderPath).withStyle(s -> s
-				.withColor(ChatFormatting.BLUE)
-				.withUnderlined(true)
-				.withClickEvent(new net.minecraft.network.chat.ClickEvent(
-						net.minecraft.network.chat.ClickEvent.Action.OPEN_FILE, musicFolderPath)));
-		*///?}
 		songs.addEntry(eb.startTextDescription(
 				txt("\uD83D\uDCC1 Music folder: ").withStyle(s -> s.withColor(ChatFormatting.GRAY))
-						.append(folderLink))
+						.append(folderLink(musicFolderPath, musicFolderPath)))
 				.build());
 
 		// Per-folder volume.

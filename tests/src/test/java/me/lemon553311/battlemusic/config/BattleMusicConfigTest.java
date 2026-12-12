@@ -45,7 +45,49 @@ class BattleMusicConfigTest {
 		assertEquals(1.0D, c.regularFolderVolume);
 		assertEquals(1.0D, c.heavyFolderVolume);
 		assertTrue(c.enabled);
+		assertFalse(c.warningCuesEnabled);
+		assertTrue(c.lowHpWarning && c.oneTotemWarning);
 		assertEquals(BattleMusicConfig.PvpMusicPool.HEAVY, c.playerCombatMusicPool);
+	}
+
+	@Test
+	void warningSettingsSurviveSaveAndAreClamped() {
+		BattleMusicConfig c = new BattleMusicConfig();
+		c.warningCuesEnabled = true;
+		c.lowHpWarning = false;
+		c.warningScalePercent = 62;
+		c.warningStartTransparency = -50;
+		c.warningEndTransparency = 250;
+		c.warningTransitionSeconds = 1.25;
+		c.warningHoldSeconds = Double.NaN;
+		c.warningFadeSeconds = 92;
+		c.warningVolumePercent = 34;
+		c.save();
+		BattleMusicConfig loaded = BattleMusicConfig.load();
+		assertTrue(loaded.warningCuesEnabled);
+		assertFalse(loaded.lowHpWarning);
+		assertTrue(loaded.oneTotemWarning);
+		assertEquals(62, loaded.warningScalePercent);
+		assertEquals(0, loaded.warningStartTransparency);
+		assertEquals(100, loaded.warningEndTransparency);
+		assertEquals(1.25, loaded.warningTransitionSeconds);
+		assertEquals(0, loaded.warningHoldSeconds);
+		assertEquals(60, loaded.warningFadeSeconds);
+		assertEquals(34, loaded.warningVolumePercent);
+	}
+
+	@Test
+	void migratesOldTriggerChoicesOnceAndRemovesTheUnlock() throws Exception {
+		Path path = Files.createDirectories(temp.resolve("config")).resolve("battlemusic.json");
+		Files.writeString(path, "{\"funUnlocked\":true,\"lastHeartEnabled\":true,\"lastTotemEnabled\":false}");
+		BattleMusicConfig c = BattleMusicConfig.load();
+		assertTrue(c.warningCuesEnabled && c.lowHpWarning);
+		assertFalse(c.oneTotemWarning);
+		c.warningCuesEnabled = false;
+		c.save();
+		String saved = Files.readString(path);
+		assertFalse(saved.contains("funUnlocked") || saved.contains("lastHeartEnabled") || saved.contains("lastTotemEnabled"));
+		assertFalse(BattleMusicConfig.load().warningCuesEnabled);
 	}
 
 	@Test

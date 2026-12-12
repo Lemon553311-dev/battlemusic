@@ -1,8 +1,17 @@
-package me.lemon553311.battlemusic.lastheart;
+package me.lemon553311.battlemusic.warning;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
-import me.lemon553311.battlemusic.lasttotem.OneShotSound;
+import me.lemon553311.battlemusic.audio.AudioEngine;
+import me.lemon553311.battlemusic.audio.MusicChannel;
+import me.lemon553311.battlemusic.audio.MusicLibrary;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
+import java.nio.file.Path;
 
 //? if fabric && >=1.21.6 {
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -44,52 +53,37 @@ import net.minecraft.client.renderer.RenderPipelines;
 *///?}
 import net.minecraft.sounds.SoundSource;
 
-/**
- * "Last Heart Standing" - secret password-gated visual, sibling of
- * LastTotemFeature. Flashes an image when a HEAVY battle starts specifically
- * from the low-HP threshold - not for pvp, bosses, or swarms.
- */
-
-public final class LastHeartFeature {
-
-	//? if >=26.1 {
-	/*private static final Identifier IMAGE = mkId("textures/gui/last_heart_standing.png");
-	*///?} else {
-	private static final ResourceLocation IMAGE = mkId("textures/gui/last_heart_standing.png");
-	//?}
-	private static final int IMG_W = 1023;
-	private static final int IMG_H = 667;
-
-	// same sound as the totem alert
-	private static final String SOUND = "/assets/battlemusic/lts/LRS_StartSound.ogg";
-
-	// opacity: 0.20 -> 0.70 over phase1, then -> 0 over phase2
-	private static final double PHASE1_SECONDS = 3.0;
-	private static final double PHASE2_SECONDS = 1.0;
-	private static final float ALPHA_START = 0.20f;
-	private static final float ALPHA_PEAK = 0.70f;
-	private static final float ALPHA_END = 0.00f;
-
-	private static final float EDGE_INSET = 0.30f;
-
+/** Shared HUD and dedicated, non-looping audio channel for player-supplied warnings. */
+public final class WarningCues {
 	private final BattleMusicConfig config;
+	private final WarningImage lowHp;
+	private final WarningImage oneTotem;
+	private final MusicChannel sound;
+	private final Path soundPath;
+	private final TotemEdgeDetector edge = new TotemEdgeDetector();
+	private LocalPlayer sampledPlayer;
+	private ClientLevel sampledWorld;
+	private WarningImage active;
+	private long startedNanos;
+	private long request;
 
-	// written when triggered, read on the render thread
-	private volatile boolean animActive = false;
-	private volatile long animStartNanos = 0L;
-
-	public LastHeartFeature(BattleMusicConfig config) {
+	public WarningCues(BattleMusicConfig config, Path root, AudioEngine engine) {
 		this.config = config;
+		WarningFiles.createPlaceholders(root);
+		lowHp = new WarningImage(root.resolve(WarningFiles.LOW_HP));
+		oneTotem = new WarningImage(root.resolve(WarningFiles.ONE_TOTEM));
+		sound = new MusicChannel(engine, "warning-cue");
+		soundPath = root.resolve(WarningFiles.SOUND);
 	}
 
 	public void init() {
 		//? if fabric && >=26.4 {
 		/*HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
-				mkId("last_heart_standing"), this::onHudRender);
+				mkId("warning_cues"), this::onHudRender);
 		*///?} elif fabric && >=1.21.6 {
 		HudElementRegistry.attachElementBefore(
 				VanillaHudElements.CHAT,
-				mkId("last_heart_standing"),
+				mkId("warning_cues"),
 				(graphics, delta) -> onHudRender(graphics));
 		//?} elif fabric {
 		/*HudRenderCallback.EVENT.register((graphics, tickDelta) -> onHudRender(graphics));
@@ -108,19 +102,90 @@ public final class LastHeartFeature {
 		*///?}
 	}
 
-	// called by the state machine when heavy starts purely from low hp
+	public void onClientTick(Minecraft client, boolean connected) {
+		LocalPlayer player = connected && client.level != null && enabled() ? client.player : null;
+		if (player != sampledPlayer || (player != null && client.level != sampledWorld)) {
+			reset();
+			sampledPlayer = player;
+			sampledWorld = player == null ? null : client.level;
+		}
+		if (player == null) return;
+		if (sound.isFinished() && sound.getLoaded() != null) sound.hardStop();
+		if (config.oneTotemWarning) {
+			if (edge.update(player.hurtTime, countTotems(player))) trigger(oneTotem);
+		} else {
+			edge.reset();
+		}
+	}
+
+	public void reset() {
+		request++;
+		active = null;
+		sampledPlayer = null;
+		sampledWorld = null;
+		edge.reset();
+		sound.hardStop();
+	}
+
+	private boolean enabled() {
+		return config.enabled && config.warningCuesEnabled;
+	}
+
 	public void onHeavyFromLowHp() {
-		if (config == null || !config.lastHeartEnabled) return;
-		BattleMusicClient.debug("Last Heart Standing: heavy battle from low HP -> flashing image + sound");
-		animStartNanos = System.nanoTime();
-		animActive = true;
+		if (config.lowHpWarning) trigger(lowHp);
+	}
+
+	private void trigger(WarningImage image) {
+		if (!enabled() || sampledPlayer == null) return;
 		Minecraft client = Minecraft.getInstance();
-		if (client != null) {
-			float master = client.options.getSoundSourceVolume(SoundSource.MASTER);
-			if (master > 0.0001f) {
-				OneShotSound.play(SOUND, master);
+		long ticket = ++request;
+		active = null;
+		BattleMusicClient.debug("Warning cue triggered for {}", image.id);
+		float gain = client.options.getSoundSourceVolume(SoundSource.MASTER) * config.warningVolumePercent / 100f;
+		if (gain > 0f && WarningFiles.supplied(soundPath)) {
+			// A replacement cue can arrive outside a battle, between playlist scans.
+			if (!MusicLibrary.isPlayable(soundPath)) BattleMusicClient.library().rescanIfChanged();
+			sound.setOutputVolume(gain);
+			if (sound.start(soundPath, false, 0, 0)) sound.fadeTo(1f, 0, false);
+		}
+		if (config.warningScalePercent > 0 && WarningFlash.duration(config) > 0) {
+			image.load(client, () -> request == ticket && enabled(), () -> {
+				active = image;
+				startedNanos = System.nanoTime();
+			});
+		}
+	}
+
+	private int countTotems(LocalPlayer player) {
+		//? if >=1.17 {
+		Inventory inv = player.getInventory();
+		//?} else {
+		/*Inventory inv = player.inventory;
+		*///?}
+		int total = 0;
+		int size = inv.getContainerSize();
+		for (int i = 0; i < size; i++) {
+			if (isTotem(inv.getItem(i))) {
+				total += inv.getItem(i).getCount();
 			}
 		}
+		// a totem held on the cursor lives on the open menu, not the inventory;
+		// count it too to avoid a false dip to 1
+		if (player.containerMenu != null) {
+			//? if >=1.17 {
+			ItemStack carried = player.containerMenu.getCarried();
+			//?} else {
+			/*ItemStack carried = player.inventory.getCarried();
+			*///?}
+			if (isTotem(carried)) {
+				total += carried.getCount();
+			}
+		}
+		return total;
+	}
+
+	private static boolean isTotem(ItemStack stack) {
+		return !stack.isEmpty() && stack.getItem() == Items.TOTEM_OF_UNDYING;
 	}
 
 	//? if >=26.1 {
@@ -130,79 +195,69 @@ public final class LastHeartFeature {
 	//?} else {
 	/*private void onHudRender(PoseStack matrices) {
 	*///?}
-		if (!animActive) return;
-		if (config == null || !config.enabled || !config.lastHeartEnabled) {
-			animActive = false;
+		if (active == null) return;
+		double elapsed = (System.nanoTime() - startedNanos) / 1_000_000_000.0;
+		if (!enabled() || elapsed >= WarningFlash.duration(config)) {
+			active = null;
 			return;
 		}
-
-		double elapsed = (System.nanoTime() - animStartNanos) / 1_000_000_000.0;
-		if (elapsed >= PHASE1_SECONDS + PHASE2_SECONDS) {
-			animActive = false;
-			return;
-		}
-		float alpha = alphaFor(elapsed);
-		if (alpha <= 0.0f) return;
+		float alpha = WarningFlash.opacity(config, elapsed);
+		if (alpha <= 0f || config.warningScalePercent == 0) return;
 
 		Minecraft mc = Minecraft.getInstance();
 		int screenW = mc.getWindow().getGuiScaledWidth();
 		int screenH = mc.getWindow().getGuiScaledHeight();
-
-		int boxX = Math.round(screenW * EDGE_INSET);
-		int boxY = Math.round(screenH * EDGE_INSET);
-		int boxW = screenW - 2 * boxX;
-		int boxH = screenH - 2 * boxY;
-		if (boxW <= 0 || boxH <= 0) return;
-
-		float scale = Math.min(boxW / (float) IMG_W, boxH / (float) IMG_H);
-		int drawW = Math.max(1, Math.round(IMG_W * scale));
-		int drawH = Math.max(1, Math.round(IMG_H * scale));
-		int drawX = boxX + (boxW - drawW) / 2;
-		int drawY = boxY + (boxH - drawH) / 2;
+		int width = active.width;
+		int height = active.height;
+		float scale = WarningFlash.scale(config.warningScalePercent, screenW, screenH, width, height);
+		int drawW = Math.max(1, Math.round(width * scale));
+		int drawH = Math.max(1, Math.round(height * scale));
+		int drawX = (screenW - drawW) / 2;
+		int drawY = (screenH - drawH) / 2;
 
 		int a = Math.max(0, Math.min(255, Math.round(alpha * 255f)));
 		int color = (a << 24) | 0x00FFFFFF; // white tint, animated alpha
 
 		//? if >=26.4 {
-		/*graphics.blit(GuiPipeline.TEXTURED, IMAGE, drawX, drawY, 0, 0,
-				drawW, drawH, IMG_W, IMG_H, IMG_W, IMG_H, color);
+		/*graphics.blit(GuiPipeline.TEXTURED, active.id, drawX, drawY, 0, 0,
+				drawW, drawH, width, height, width, height, color);
 		*///?} elif >=1.21.6 {
 		graphics.blit(
 				RenderPipelines.GUI_TEXTURED,
-				IMAGE,
+				active.id,
 				drawX, drawY,
 				0, 0,
 				drawW, drawH,
-				IMG_W, IMG_H,
-				IMG_W, IMG_H,
+				width, height,
+				width, height,
 				color);
 		//?} elif >=1.21.2 {
 		/*// 1.21.2-1.21.5: same shape, first arg is RenderType::guiTextured
 		graphics.blit(
 				RenderType::guiTextured,
-				IMAGE,
+				active.id,
 				drawX, drawY,
 				0, 0,
 				drawW, drawH,
-				IMG_W, IMG_H,
-				IMG_W, IMG_H,
+				width, height,
+				width, height,
 				color);
 		*///?} elif >=1.20 {
 		/*// legacy scaled blit, tint via shader color
 		com.mojang.blaze3d.systems.RenderSystem.enableBlend();
 		com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, alpha);
 		graphics.blit(
-				IMAGE,
+				active.id,
 				drawX, drawY,
 				drawW, drawH,
 				0f, 0f,
-				IMG_W, IMG_H,
-				IMG_W, IMG_H);
+				width, height,
+				width, height);
 		com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
 		com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 		*///?} elif >=1.17 {
 		/*// pre-GuiGraphics: PoseStack + GuiComponent.blit, shader-color tint
-		com.mojang.blaze3d.systems.RenderSystem.setShaderTexture(0, IMAGE);
+		com.mojang.blaze3d.systems.RenderSystem.setShaderTexture(0, active.id);
 		com.mojang.blaze3d.systems.RenderSystem.enableBlend();
 		com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, alpha);
 		GuiComponent.blit(
@@ -210,13 +265,13 @@ public final class LastHeartFeature {
 				drawX, drawY,
 				drawW, drawH,
 				0f, 0f,
-				IMG_W, IMG_H,
-				IMG_W, IMG_H);
+				width, height,
+				width, height);
 		com.mojang.blaze3d.systems.RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
 		com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 		*///?} else {
 		/*// 1.16.5: no 1.17 shader API; TextureManager bind + fixed-function color4f
-		mc.getTextureManager().bind(IMAGE);
+		mc.getTextureManager().bind(active.id);
 		com.mojang.blaze3d.systems.RenderSystem.enableBlend();
 		com.mojang.blaze3d.systems.RenderSystem.color4f(1f, 1f, 1f, alpha);
 		GuiComponent.blit(
@@ -224,41 +279,27 @@ public final class LastHeartFeature {
 				drawX, drawY,
 				drawW, drawH,
 				0f, 0f,
-				IMG_W, IMG_H,
-				IMG_W, IMG_H);
+				width, height,
+				width, height);
 		com.mojang.blaze3d.systems.RenderSystem.color4f(1f, 1f, 1f, 1f);
 		com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 		*///?}
 	}
 
 	//? if >=26.1 {
-	/*private static Identifier mkId(String path) {
+	/*static Identifier mkId(String path) {
 		return Identifier.fromNamespaceAndPath(BattleMusicClient.MOD_ID, path);
 	}
 	*///?} elif >=1.21 {
-	private static ResourceLocation mkId(String path) {
+	static ResourceLocation mkId(String path) {
 		return ResourceLocation.fromNamespaceAndPath(BattleMusicClient.MOD_ID, path);
 	}
 	//?} else {
 	/*// 2-arg constructor is deprecated-for-removal on newer MC but is the only
 	// option pre-1.21
 	@SuppressWarnings({"deprecation", "removal"})
-	private static ResourceLocation mkId(String path) {
+	static ResourceLocation mkId(String path) {
 		return new ResourceLocation(BattleMusicClient.MOD_ID, path);
 	}
 	*///?}
-
-	private float alphaFor(double elapsed) {
-		if (elapsed < 0) return 0f;
-		if (elapsed < PHASE1_SECONDS) {
-			float t = (float) (elapsed / PHASE1_SECONDS);
-			return ALPHA_START + (ALPHA_PEAK - ALPHA_START) * t;
-		}
-		double e2 = elapsed - PHASE1_SECONDS;
-		if (e2 < PHASE2_SECONDS) {
-			float t = (float) (e2 / PHASE2_SECONDS);
-			return ALPHA_PEAK + (ALPHA_END - ALPHA_PEAK) * t;
-		}
-		return 0f;
-	}
 }

@@ -70,7 +70,9 @@ val copyProdSlice = tasks.register<Sync>("copyProdSlice") {
 			"me/lemon553311/battlemusic/detection/HostileStateSignals.java",
 			"me/lemon553311/battlemusic/detection/PlayerDamageTracker.java",
 			"me/lemon553311/battlemusic/detection/ProjectileThreat.java",
-			"me/lemon553311/battlemusic/lasttotem/TotemEdgeDetector.java",
+			"me/lemon553311/battlemusic/warning/TotemEdgeDetector.java",
+			"me/lemon553311/battlemusic/warning/WarningFiles.java",
+			"me/lemon553311/battlemusic/warning/WarningFlash.java",
 			"me/lemon553311/battlemusic/state/BattleStateMachine.java"
 		)
 	}

@@ -2,6 +2,9 @@ package me.lemon553311.battlemusic.clienttest;
 
 import me.lemon553311.battlemusic.testing.RecordingAudioLine;
 
+import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -33,8 +36,9 @@ final class ClientScenarios {
 		report.check("threshold-los-crossfade", this::testMobThresholdAndCrossfade);
 		report.check("swarm-and-resume", this::testSwarmAndResume);
 		report.check("song-controls-and-recovery", this::testSongControlsAndRecovery);
-		report.check("low-health-and-last-heart", this::testLowHealthAndLastHeart);
-		report.check("last-totem", this::testLastTotem);
+		report.check("warning-files", this::testWarningFiles);
+		report.check("low-hp-warning", this::testLowHpWarning);
+		report.check("one-totem-warning", this::testOneTotemWarning);
 		report.check("pvp", this::testPvp);
 		report.check("death-and-respawn", this::testDeathAndRespawn);
 		report.check("invalid-seek", this::testInvalidSeek);
@@ -43,7 +47,7 @@ final class ClientScenarios {
 
 	private void setup() throws Exception {
 		client.onClient(() -> {
-			audio.record(client.channels());
+			audio.record(client.channels(), read(client.feature("warningCues"), "sound"));
 			return null;
 		});
 		server.command("fill -23 99 -23 23 99 23 minecraft:stone", "gamemode creative @a",
@@ -159,8 +163,89 @@ final class ClientScenarios {
 		awaitClosed(regular);
 	}
 
-	private boolean flashing(String feature) throws Exception {
-		return (Boolean) read(client.feature(feature), "animActive");
+	private Object activeWarning() throws Exception {
+		return read(client.feature("warningCues"), "active");
+	}
+
+	private void writePng(Path path, int width, int height) throws Exception {
+		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++) image.setRGB(x, y, (x + y) % 2 == 0 ? 0xFFFF8800 : 0x8077AAFF);
+		}
+		require(ImageIO.write(image, "png", path.toFile()), "Missing PNG writer");
+	}
+
+	private void expectFlash(String file, int width, int height) throws Exception {
+		client.await("the uploaded " + file + " texture", 10, () -> activeWarning() != null);
+		client.onClient(() -> {
+			Object image = activeWarning();
+			require(read(image, "id").toString().endsWith("/" + file), "Wrong warning texture");
+			require(read(image, "width").equals(width) && read(image, "height").equals(height),
+					"Warning texture dimensions differ from the imported image");
+			report.observe(read(image, "id") + " " + width + "x" + height);
+			return null;
+		});
+	}
+
+	private void fireLowHpWarning() throws Exception {
+		client.onClient(() -> call(client.feature("warningCues"), "onHeavyFromLowHp"));
+	}
+
+	private void testWarningFiles() throws Exception {
+		Path root = client.onClient(() -> (Path) call(client.library(), "getRootFolder"));
+		Path low = root.resolve("low_hp.png");
+		Path totem = root.resolve("one_totem.png");
+		Path sound = root.resolve("warning_cue.ogg");
+		for (Path path : new Path[] {low, totem, sound}) {
+			require(Files.isRegularFile(path) && Files.size(path) == 0, "Expected empty " + path);
+		}
+		report.observe("all three placeholders are empty");
+		toggle("Enable warning cues", "warningCuesEnabled", false, true);
+		awaitTotems(0);
+		fireLowHpWarning();
+		quietForTicks(audio.count(), 12, "empty warning files started combat");
+		require(audio.cues.isEmpty() && client.onClient(this::activeWarning) == null, "Empty files produced a warning");
+
+		// Supply files after launch. A corrupt image must not suppress the sound.
+		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
+		Files.write(low, new byte[] {1, 2, 3});
+		fireLowHpWarning();
+		checkCue(0);
+		quietForTicks(audio.count(), 12, "warning cue entered a playlist");
+		require(client.onClient(this::activeWarning) == null, "A corrupt PNG produced a flash");
+
+		// Muting the sound must leave a replacement PNG usable on the very next warning.
+		writePng(low, 32, 16);
+		client.onClient(() -> {
+			RunningClient.field(client.config(), "warningVolumePercent").setInt(client.config(), 0);
+			return null;
+		});
+		fireLowHpWarning();
+		expectFlash("low_hp.png", 32, 16);
+		long started = client.onClient(() -> (Long) read(client.feature("warningCues"), "startedNanos"));
+		client.await("the image-only flash to expire", 8, () -> activeWarning() == null);
+		long elapsed = (System.nanoTime() - started) / 1_000_000;
+		report.observe("transition + hold + fade=" + elapsed + "ms");
+		require(elapsed >= 1500 && elapsed < 3500, "Expected the configured 1.5s animation");
+		require(audio.cues.size() == 1, "Muted cue opened an audio line");
+		client.onClient(() -> {
+			RunningClient.field(client.config(), "warningVolumePercent").setInt(client.config(), 50);
+			return null;
+		});
+		Files.write(sound, new byte[] {1, 2, 3});
+		fireLowHpWarning();
+		expectFlash("low_hp.png", 32, 16);
+		client.await("a bad Ogg to finish without audio", 8, () -> activeWarning() == null
+				&& (Boolean) call(read(client.feature("warningCues"), "sound"), "isFinished"));
+		require(audio.cues.size() == 1, "Corrupt Ogg opened a line");
+		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
+		writePng(low, 40, 20);
+		writePng(totem, 12, 24);
+		toggle("Enable warning cues", "warningCuesEnabled", true, false);
+		fireLowHpWarning();
+		quietForTicks(audio.count(), 12, "disabled warnings started combat");
+		require(audio.cues.size() == 1 && client.onClient(this::activeWarning) == null,
+				"Disabled warning produced output with valid files");
 	}
 
 	private float health() throws Exception {
@@ -177,55 +262,65 @@ final class ClientScenarios {
 		RecordingAudioLine cue = audio.cues.get(index);
 		awaitClosed(cue);
 		require(cue.hasSignal() && cue.wasDrained(), "Alert must play audible PCM through the end");
-		report.observe("alert bytes=" + cue.bytesWritten() + " " + cue.getFormat());
+		report.observe("alert bytes=" + cue.bytesWritten() + " peak=" + cue.lastPeak() + " " + cue.getFormat());
+		require(cue.bytesWritten() == 48000 && cue.getFormat().getChannels() == 1
+				&& cue.getFormat().getSampleRate() == 24000f, "Expected one complete user-supplied Ogg");
+		require(cue.lastPeak() > 1750 && cue.lastPeak() < 2400, "Cue did not play at half volume");
 	}
 
-	private void testLowHealthAndLastHeart() throws Exception {
-		toggle("Last Heart Standing", "lastHeartEnabled", false, true);
+	private void testLowHpWarning() throws Exception {
+		toggle("Enable warning cues", "warningCuesEnabled", false, true);
 		server.command("gamemode survival @a");
 		RecordingAudioLine regular = startPair("regular.ogg");
 		int next = audio.count();
-		require(!client.onClient(() -> flashing("lastHeart")), "Heart alert fired at full health");
+		require(client.onClient(this::activeWarning) == null, "Low HP warning fired at full health");
 		server.command("effect give @a minecraft:instant_damage 1 1 true");
-		client.await("8 HP and Last Heart activation", 10, () -> health() == 8f && flashing("lastHeart"));
+		client.await("8 HP", 10, () -> health() == 8f);
+		expectFlash("low_hp.png", 40, 20);
 		RecordingAudioLine heavy = awaitTrack("heavy.ogg", next);
 		awaitClosed(regular);
 		heal();
-		client.await("the Last Heart HUD to finish rendering", 12, () -> !flashing("lastHeart"));
-		checkCue(0);
+		client.await("the low HP flash to expire", 8, () -> activeWarning() == null);
+		checkCue(1);
 		require(heavy.isOpen() && client.onClient(() -> gain(channelPlaying("heavy.ogg")) == 1f),
 				"Heavy must stay latched after healing");
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(heavy);
-		toggle("Last Heart Standing", "lastHeartEnabled", true, false);
+		toggle("Low HP warning", "lowHpWarning", true, false);
+		fireLowHpWarning();
+		quietForTicks(audio.count(), 12, "disabled low HP warning started combat");
+		require(audio.cues.size() == 2 && client.onClient(this::activeWarning) == null,
+				"Low HP toggle did not suppress both outputs");
 	}
 
 	private void awaitTotems(int count) throws Exception {
 		client.await("inventory sample of " + count + " totems", 10,
-				() -> read(read(client.feature("lastTotem"), "edge"), "lastCount").equals(count));
+				() -> read(read(client.feature("warningCues"), "edge"), "lastCount").equals(count));
 	}
 
-	private void testLastTotem() throws Exception {
-		toggle("Last Totem Standing", "lastTotemEnabled", false, true);
+	private void testOneTotemWarning() throws Exception {
+		toggle("One totem left warning", "oneTotemWarning", true, false);
+		toggle("One totem left warning", "oneTotemWarning", false, true);
 		int start = audio.count();
 		server.command("give @a minecraft:totem_of_undying 2");
 		awaitTotems(2);
 		server.command("clear @a minecraft:totem_of_undying 1");
 		awaitTotems(1);
 		quietForTicks(start, 15, "inventory move started battle music");
-		require(!client.onClient(() -> flashing("lastTotem")), "Inventory move alone fired the alert");
+		require(client.onClient(this::activeWarning) == null && audio.cues.size() == 2, "Inventory move alone fired the alert");
 		server.command("give @a minecraft:totem_of_undying 1");
 		awaitTotems(2);
 		server.command("effect give @a minecraft:instant_damage 1 0 true", "clear @a minecraft:totem_of_undying 1");
 		awaitTotems(1);
-		client.await("damage-gated totem flash", 10, () -> health() < 20 && flashing("lastTotem"));
-		client.await("the Last Totem HUD to finish rendering", 12, () -> !flashing("lastTotem"));
-		checkCue(1);
+		client.await("damage with a totem drop", 10, () -> health() < 20);
+		expectFlash("one_totem.png", 12, 24);
+		client.await("the one-totem flash to expire", 8, () -> activeWarning() == null);
+		checkCue(2);
 		require(audio.count() == start, "Non-player damage started PvP music");
 		server.command("clear @a minecraft:totem_of_undying");
 		awaitTotems(0);
 		heal();
-		toggle("Last Totem Standing", "lastTotemEnabled", true, false);
+		toggle("Enable warning cues", "warningCuesEnabled", true, false);
 	}
 
 	private void testPvp() throws Exception {
