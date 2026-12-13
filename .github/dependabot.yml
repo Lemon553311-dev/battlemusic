@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/setup-build"
     schedule:
       interval: "weekly"
     groups:
@@ -27,6 +29,9 @@ updates:
       - dependency-name: "com.terraformersmc:modmenu"
       - dependency-name: "maven.modrinth:modmenu"
     groups:
+      # Keep the JUnit engine, API and platform launcher on compatible releases.
+      junit:
+        patterns: ["org.junit.*:*"]
       gradle-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]

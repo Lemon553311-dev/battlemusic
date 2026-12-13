@@ -25,6 +25,11 @@ for delay in 10 30; do
     build_status=$?
   fi
 
+  if grep -Fq 'Dependency verification failed' "$build_log"; then
+    echo "::error::Gradle rejected a missing or changed checksum. Review the dependency and follow .github/DEPENDENCIES.md before updating the checksum list."
+    exit "$build_status"
+  fi
+
   if ! grep -Eq \
     -e '^Plugin \[id: .* was not found' \
     -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
