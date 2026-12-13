@@ -1,6 +1,7 @@
 package me.lemon553311.battlemusic.state;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
+import me.lemon553311.battlemusic.chat.ChatWarnings;
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
@@ -59,7 +60,8 @@ class BattleStateMachineTest {
 		heavyTrack = Files.createFile(temp.resolve(MusicLibrary.HEAVY_DIR).resolve("heavy.ogg"));
 		library.rescan();
 		world.addEntity(player);
-		battle = new BattleStateMachine(config, engine, library, () -> now, regular, heavy);
+		battle = new BattleStateMachine(config, engine, library,
+				new ChatWarnings(config, library, (problem, file) -> {}), () -> now, regular, heavy);
 	}
 
 	@AfterEach

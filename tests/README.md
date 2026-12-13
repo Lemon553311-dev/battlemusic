@@ -59,16 +59,17 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | --- | --- |
 | Startup | A connected player on the platform and both fixture folders scanned |
 | Enabled and radius | Cloth widget changes saved and reloaded, silence while disabled or out of range, audible stereo Wither playback, flush on disable |
+| Chat warnings | Inspect the actual client chat history after removing the fixtures. Verify the saved opt-out, one tutorial, folder destination, clickable Cloth settings, zero Frequency help, recovery from malformed JSON, issue URL and log folder after an output failure, and audible retry |
 | Optional and custom bosses | A Ravager ignored then recognized after enabling mini-bosses, and a cow recognized through the configured registry ID |
 | Threshold, visibility and fades | One Creeper stays below threshold, a wall blocks detection, two start Regular, both channels overlap during escalation and the final line fades closed |
 | Swarm and resume | Three attackers force Heavy, the recorded PCM cursor matches the saved frame, one attacker reopens the same track at that frame |
-| Song controls and recovery | Weight zero and invalid Vorbis force fallback, file replacement restores eligibility, start offset and live volume changes reach PCM |
-| Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet. A corrupt PNG allows sound. Muting the playing cue silences the remaining samples. A corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
+| Song controls and recovery | Weight zero and invalid Vorbis force fallback, the failed track links to the music folder and latest.log, file replacement restores eligibility, start offset and live volume changes reach PCM |
+| Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet in chat and in game. Bad PNG and Ogg replacements generate chat warnings. A corrupt PNG allows sound. Muting the playing cue silences the remaining samples. A corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
 | Low HP warning | A health drop causes Heavy, loads the replacement landscape PNG and plays exactly one imported cue at half volume. The flash expires and healing leaves Heavy latched. |
 | One totem warning | A manual move near nonlethal damage stays quiet. Real lethal hits consume equipped totems with one spare. Both triggers select the totem image when present, fall back to low HP and play one cue. |
 | PvP | A second client joins the same server, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout. Strength II hits then meet the default threshold through ordinary health and absorption independently |
 | Death and respawn | The death hold keeps audio open until a new player replaces the old one and the old line flushes |
-| Invalid seek | An unrelated settings change saves via the real Cloth button despite a stale split and preserves a fractional song weight. An out-of-range timestamp is rejected during playback, the empty-pool notice is raised and the valid file stays playable |
+| Invalid seek | An unrelated settings change saves via the real Cloth button despite a stale split and preserves a fractional song weight. An out-of-range timestamp is rejected during playback, the invalid timestamp and empty-pool messages appear in chat and the valid file stays playable |
 | Seek and disconnect | The first section loops at 440 Hz, escalation flushes once and loops at 880 Hz on the same line, disabling in a 30-second fade clears resume, then disconnect clears both channels without draining or restarting |
 
 The Java Sound recording lines measure decoded PCM before a physical device.

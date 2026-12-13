@@ -179,6 +179,14 @@ public class MusicLibrary {
 		return isPlayable(track) && (regular.contains(track) || heavy.contains(track)) && weightOf(track) > 0.0;
 	}
 
+	// Invalid audio is reported separately. A failed decode is not a zero weight.
+	public synchronized boolean allFrequenciesZero() {
+		if (regular.isEmpty() && heavy.isEmpty()) return false;
+		for (Path track : regular) if (weightOf(track) > 0) return false;
+		for (Path track : heavy) if (weightOf(track) > 0) return false;
+		return true;
+	}
+
 	private int eligibleCount(List<Path> list) {
 		int n = 0;
 		for (Path p : list) if (isPlayable(p) && weightOf(p) > 0.0) n++;

@@ -1,7 +1,6 @@
 package me.lemon553311.battlemusic;
 
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
-import net.minecraft.client.player.LocalPlayer;
 
 /**
  * Test stand-in for the loader-neutral core. The real BattleMusicClient pulls
@@ -35,7 +34,7 @@ public final class BattleMusicClient {
 		heavyFromLowHpCalls++;
 	}
 
-	public static void showPlaybackProblem(LocalPlayer player, String message) {}
+	public static void onCueFailure(java.nio.file.Path path) {}
 
 	/** Minimal logger matching the call shapes production code uses. */
 	public static final class StubLogger {

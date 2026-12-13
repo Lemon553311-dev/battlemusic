@@ -1,6 +1,7 @@
 package me.lemon553311.battlemusic.config;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
+import me.lemon553311.battlemusic.chat.ClientChat;
 import me.lemon553311.battlemusic.warning.WarningFiles;
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
 import me.shedaniel.clothconfig2.api.ConfigCategory;
@@ -83,6 +84,11 @@ public final class ClothConfigScreen {
 				.setDefaultValue(true)
 				.setTooltip(txt("Master on/off switch for the whole mod."))
 				.setSaveConsumer(v -> c.enabled = v)
+				.build());
+		general.addEntry(eb.startBooleanToggle(txt("Chat warnings"), c.chatWarnings)
+				.setDefaultValue(true)
+				.setTooltip(txt("Show local setup and playback tips in chat. This does not affect Warning cues or the game log."))
+				.setSaveConsumer(v -> c.chatWarnings = v)
 				.build());
 		general.addEntry(eb.startBooleanToggle(txt("Debug logging"), c.debug)
 				.setDefaultValue(false)
@@ -266,21 +272,6 @@ public final class ClothConfigScreen {
 				.setSaveConsumer(SettingInputs.onChange(initial, save));
 	}
 
-	private static MutableComponent folderLink(String musicFolderPath, String label) {
-		//? if >=1.21.5 {
-		return txt(label).withStyle(s -> s
-				.withColor(ChatFormatting.AQUA)
-				.withUnderlined(true)
-				.withClickEvent(new net.minecraft.network.chat.ClickEvent.OpenFile(new java.io.File(musicFolderPath))));
-		//?} else {
-		/*return txt(label).withStyle(s -> s
-				.withColor(ChatFormatting.AQUA)
-				.withUnderlined(true)
-				.withClickEvent(new net.minecraft.network.chat.ClickEvent(
-						net.minecraft.network.chat.ClickEvent.Action.OPEN_FILE, musicFolderPath)));
-		*///?}
-	}
-
 	private static void buildWarningCategory(ConfigBuilder builder, ConfigEntryBuilder eb, BattleMusicConfig c) {
 		ConfigCategory tab = builder.getOrCreateCategory(txt("Warning cues"));
 		tab.addEntry(eb.startBooleanToggle(txt("Enable warning cues"), c.warningCuesEnabled)
@@ -293,8 +284,7 @@ public final class ClothConfigScreen {
 				.build());
 		MusicLibrary library = BattleMusicClient.library();
 		if (library != null) {
-			String folder = library.getRootFolder().toAbsolutePath().toString();
-			tab.addEntry(eb.startTextDescription(folderLink(folder, "[ Open battlemusic folder ]")).build());
+			tab.addEntry(eb.startTextDescription(ClientChat.fileLink(library.getRootFolder(), "[ Open battlemusic folder ]")).build());
 		}
 		tab.addEntry(eb.startTextDescription(txt(WarningFiles.LOW_HP + "  •  Low HP image\n"
 				+ WarningFiles.ONE_TOTEM + "  •  One totem left image\n"
@@ -375,7 +365,7 @@ public final class ClothConfigScreen {
 		final String musicFolderPath = lib.getRootFolder().toAbsolutePath().toString();
 		songs.addEntry(eb.startTextDescription(
 				txt("\uD83D\uDCC1 Music folder: ").withStyle(s -> s.withColor(ChatFormatting.GRAY))
-						.append(folderLink(musicFolderPath, musicFolderPath)))
+						.append(ClientChat.fileLink(lib.getRootFolder(), musicFolderPath)))
 				.build());
 
 		// Per-folder volume.

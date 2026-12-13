@@ -32,6 +32,7 @@ final class ClientScenarios {
 	void run() throws Exception {
 		report.check("startup", this::setup);
 		report.check("enabled-and-radius", this::testEnabledAndBossRadius);
+		report.check("chat-warnings", this::testChatWarnings);
 		report.check("optional-and-custom-bosses", this::testOptionalAndCustomBosses);
 		report.check("threshold-los-crossfade", this::testMobThresholdAndCrossfade);
 		report.check("swarm-and-resume", this::testSwarmAndResume);
@@ -56,6 +57,62 @@ final class ClientScenarios {
 		require(client.onClient(() -> call(client.library(), "regularCount").equals(1)
 				&& call(client.library(), "heavyCount").equals(1)), "Expected one fixture per folder");
 		report.observe(client.onClient(client::snapshot));
+	}
+
+	private void testChatWarnings() throws Exception {
+		Path root = client.onClient(() -> (Path) call(client.library(), "getRootFolder"));
+		Path regular = root.resolve("Regular Battle/regular.ogg");
+		Path heavy = root.resolve("Heavy Battle/heavy.ogg");
+		Path heldRegular = workspace.resolve("held-regular.ogg");
+		Path heldHeavy = workspace.resolve("held-heavy.ogg");
+		toggle("Chat warnings", "chatWarnings", true, false);
+		Files.move(heavy, heldHeavy);
+		Files.move(regular, heldRegular);
+		try {
+			quietForTicks(audio.count(), 25, "missing songs triggered playback");
+			require(client.onClient(() -> client.notices("No music found!").isEmpty()), "Warning while muted");
+			toggle("Chat warnings", "chatWarnings", false, true);
+			client.await("the empty library tutorial in chat", 10, () -> !client.notices("No music found!").isEmpty());
+			client.onClient(() -> {
+				Object message = client.notices("No music found!").get(0);
+				String text = (String) call(message, "getString");
+				require(text.contains(".ogg (Vorbis)") && text.contains("Regular Battle/")
+						&& text.contains("Heavy Battle/") && text.contains("5 enemy mobs"), "Incomplete tutorial");
+				client.checkFileLink(message, "[Open Folder]", root);
+				client.checkSettingsLink(message);
+				report.observe(text.replace('\n', ' '));
+				return null;
+			});
+			quietForTicks(audio.count(), 105, "empty folders triggered playback");
+			require(client.onClient(() -> client.notices("No music found!").size() == 1), "Repeated tutorial");
+			song(0, 1, 0, 0.5);
+			Files.move(heldRegular, regular);
+			client.await("a zero Frequency warning", 10, () -> client.notices("Frequency set to zero").size() == 1);
+			report.observe(client.onClient(() -> (String) call(client.notices("Frequency set to zero").get(0), "getString")));
+		} finally {
+			if (Files.exists(heldRegular)) Files.move(heldRegular, regular);
+			if (Files.exists(heldHeavy)) Files.move(heldHeavy, heavy);
+			song(50, 1, 0, 0.5);
+			client.onClient(() -> call(client.library(), "rescan"));
+		}
+
+		client.onClient(() -> {
+			client.checkRecoveryChat(root.toAbsolutePath().normalize().getParent().resolve("config"));
+			report.observe("damaged config left untouched, one recovery warning with config folder action");
+			return null;
+		});
+		audio.failNextOpen = true;
+		RecordingAudioLine retry = startPair("regular.ogg");
+		client.onClient(() -> {
+			List<Object> failures = client.notices("Something went really wrong!");
+			require(failures.size() == 1, "Expected one sound device setup warning");
+			client.checkIssueLink(failures.get(0));
+			client.checkFileLink(failures.get(0), "[Open log folder]", root.toAbsolutePath().normalize().getParent().resolve("logs"));
+			report.observe("sound device setup failed once, checked issue URL and log folder, retry audible");
+			return null;
+		});
+		server.command("kill @e[type=minecraft:creeper]");
+		awaitClosed(retry);
 	}
 
 	private void testOptionalAndCustomBosses() throws Exception {
@@ -145,6 +202,16 @@ final class ClientScenarios {
 		RecordingAudioLine recovery = startPair("heavy.ogg");
 		require(client.onClient(() -> call(client.library(), "playableRegularCount").equals(0)),
 				"Corrupt Vorbis remained eligible");
+		client.onClient(() -> {
+			List<Object> failures = client.notices("Could not play regular.ogg");
+			require(failures.size() == 1, "Expected one filename-specific playback warning");
+			Object message = failures.get(0);
+			Path root = track.getParent().getParent();
+			client.checkFileLink(message, "[Open battle music folder]", root);
+			client.checkFileLink(message, "[Open latest.log]", root.toAbsolutePath().normalize().getParent().resolve("logs/latest.log"));
+			report.observe((String) call(message, "getString"));
+			return null;
+		});
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(recovery);
 		Files.write(track, original);
@@ -209,6 +276,8 @@ final class ClientScenarios {
 		quietForTicks(audio.count(), 12, "empty warning files started combat");
 		require(audio.cues.isEmpty() && client.onClient(this::activeWarning) == null, "Empty files produced a warning");
 
+		String cueFailure = "Warning cue splash image or sound could not be loaded.";
+		require(client.onClient(() -> client.notices(cueFailure).isEmpty()), "Empty cue files generated chat");
 		// Supply files after launch. A corrupt image must not suppress the sound.
 		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
 		Files.write(low, new byte[] {1, 2, 3});
@@ -235,6 +304,12 @@ final class ClientScenarios {
 		quietForTicks(audio.count(), 12, "warning cue entered a playlist");
 		require(client.onClient(this::activeWarning) == null, "A corrupt PNG produced a flash");
 
+		client.await("a corrupt PNG warning", 5, () -> client.notices(cueFailure).size() == 1);
+		client.onClient(() -> {
+			client.checkFileLink(client.notices(cueFailure).get(0), "[Open Folder]", root);
+			return null;
+		});
+
 		// Muting the sound must leave a replacement PNG usable on the very next warning.
 		writePng(low, 32, 16);
 		fireLowHpWarning();
@@ -256,6 +331,8 @@ final class ClientScenarios {
 		client.await("a bad Ogg to finish without audio", 8, () -> activeWarning() == null
 				&& (Boolean) call(read(client.feature("warningCues"), "sound"), "isFinished"));
 		require(audio.cues.size() == 1, "Corrupt Ogg opened a line");
+		client.await("a separate corrupt Ogg warning", 5, () -> client.notices(cueFailure).size() == 2);
+		report.observe("empty cues quiet, both failed imports reported with music folder action");
 		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
 		writePng(low, 40, 20);
 		writePng(totem, 12, 24);
@@ -506,8 +583,10 @@ final class ClientScenarios {
 		summonCreeper(5);
 		awaitCreepers(2);
 		client.await("invalid timestamp rejection and empty pool notice", 12, () ->
-				(Boolean) read(client.state(), "emptySeekNoticeShown")
+				client.notices("regular.ogg has an invalid Heavy starts at timestamp").size() == 1
+						&& client.notices("No playable Seek Mode songs.").size() == 1
 						&& ((java.util.Map<?, ?>) read(client.state(), "battleSeekPoints")).isEmpty());
+		report.observe(client.onClient(() -> (String) call(client.notices("No playable Seek Mode songs.").get(0), "getString")));
 		quietForTicks(start, 25, "invalid split played audio or fell back to the playlist");
 		require(client.onClient(() -> call(client.library(), "playableRegularCount").equals(1)),
 				"Bad timestamp blacklisted a valid file");

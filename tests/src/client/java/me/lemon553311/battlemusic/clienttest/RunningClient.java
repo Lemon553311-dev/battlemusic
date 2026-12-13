@@ -246,6 +246,109 @@ final class RunningClient {
 		return matching;
 	}
 
+	// Inspect Minecraft's actual local chat history, including each component's
+	// click event. The chat HUD moved under Gui.hud in 26.2.
+	List<Object> notices(String fragment) throws Exception {
+		Object gui = read(minecraft, "gui");
+		Object chat = call(screensOnGui ? read(gui, "hud") : gui, "getChat");
+		List<Object> found = new ArrayList<>();
+		for (Object line : (List<?>) read(chat, "allMessages")) {
+			Object message;
+			try {
+				message = call(line, "content");
+			} catch (NoSuchMethodException legacy) {
+				message = call(line, "getMessage");
+			}
+			String text = (String) call(message, "getString");
+			if (text.startsWith("[Battle Music] ") && text.contains(fragment)) found.add(message);
+		}
+		return found;
+	}
+
+	private Object action(Object message, String label) throws Exception {
+		for (Object part : (List<?>) call(message, "getSiblings")) {
+			if (!label.equals(call(part, "getString"))) continue;
+			Object style = call(part, "getStyle");
+			require(call(style, "getClickEvent") != null, "Missing click event for " + label);
+			return style;
+		}
+		throw new AssertionError("Missing chat action " + label + " in " + call(message, "getString"));
+	}
+
+	void checkFileLink(Object message, String label, java.nio.file.Path target) throws Exception {
+		Object click = call(action(message, label), "getClickEvent");
+		String path;
+		if (click.getClass().getSimpleName().equals("OpenFile")) {
+			path = (String) call(click, "path");
+		} else {
+			require(call(click, "getAction").toString().equals("OPEN_FILE"), "Expected OPEN_FILE");
+			path = (String) call(click, "getValue");
+		}
+		require(java.nio.file.Paths.get(path).toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize()),
+				label + " targets " + path + " instead of " + target);
+	}
+
+	void checkIssueLink(Object message) throws Exception {
+		Object click = call(action(message, "GitHub issue"), "getClickEvent");
+		String url;
+		if (click.getClass().getSimpleName().equals("OpenUrl")) {
+			url = call(click, "uri").toString();
+		} else {
+			require(call(click, "getAction").toString().equals("OPEN_URL"), "Expected OPEN_URL");
+			url = (String) call(click, "getValue");
+		}
+		require("https://github.com/Lemon553311-dev/battlemusic/issues/new".equals(url), "Unexpected issue URL " + url);
+	}
+
+	// Exercise recovery against a damaged copy in the test instance. Keep the
+	// current gameplay config active so later scenarios keep their fixtures.
+	void checkRecoveryChat(java.nio.file.Path configDir) throws Exception {
+		java.nio.file.Path file = configDir.resolve("battlemusic.json");
+		byte[] original = java.nio.file.Files.readAllBytes(file);
+		byte[] damaged = "{broken".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+		try {
+			java.nio.file.Files.write(file, damaged);
+			Object recovered = savedConfig();
+			Class<?> adapter = type("me.lemon553311.battlemusic.chat.ClientChat");
+			Object chat = invoke(adapter.getMethod("create", recovered.getClass(), library().getClass()),
+					null, recovered, library());
+			Method tick = chat.getClass().getMethod("tick", boolean.class, boolean.class);
+			for (int i = 0; i < 150; i++) invoke(tick, chat, true, false);
+			List<Object> found = notices("Failed to read/parse the configuration file.");
+			require(found.size() == 1, "Expected one recovery message");
+			require(call(found.get(0), "getString").toString().contains("Fallback default settings"), "Missing fallback advice");
+			checkFileLink(found.get(0), "[Open Folder]", configDir);
+			require(Arrays.equals(damaged, java.nio.file.Files.readAllBytes(file)), "Recovery overwrote the config");
+		} finally {
+			java.nio.file.Files.write(file, original);
+		}
+	}
+
+	void checkSettingsLink(Object message) throws Exception {
+		Object style = action(message, "[Open settings]");
+		Class<?> styleClass = type("net.minecraft.network.chat.Style");
+		Class<?> chat = type("net.minecraft.client.gui.screens.ChatScreen");
+		Object screen;
+		try {
+			screen = chat.getConstructor(String.class).newInstance("");
+		} catch (NoSuchMethodException modern) {
+			screen = chat.getConstructor(String.class, boolean.class).newInstance("", false);
+		}
+		setScreen(screen);
+		try {
+			try {
+				invoke(chat.getDeclaredMethod("handleComponentClicked", styleClass, boolean.class), screen, style, false);
+			} catch (NoSuchMethodException legacy) {
+				invoke(screenClass.getDeclaredMethod("handleComponentClicked", styleClass), screen, style);
+			}
+			require(screen() != null && call(call(screen(), "getTitle"), "getString").equals("Battle Music"),
+					"Chat did not open Battle Music settings");
+			checkWarningTab((Map<?, ?>) call(screen(), "getCategorizedEntries"));
+		} finally {
+			setScreen(null);
+		}
+	}
+
 	void saveToggle(String label, boolean oldValue, boolean newValue) throws Exception {
 		Object settings = onClient(() -> editToggle(label, oldValue, newValue));
 		// Cloth computes the button label and enabled state during rendering. Let it

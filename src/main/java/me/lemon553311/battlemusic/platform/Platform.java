@@ -18,6 +18,18 @@ public final class Platform {
 
 	private Platform() {}
 
+	public static boolean hasClothConfig() {
+		//? if fabric {
+		return FabricLoader.getInstance().isModLoaded("cloth-config2");
+		//?} elif forge {
+		/*net.minecraftforge.fml.ModList mods = net.minecraftforge.fml.ModList.get();
+		return mods.isLoaded("cloth_config") || mods.isLoaded("cloth-config");
+		*///?} else {
+		/*net.neoforged.fml.ModList mods = net.neoforged.fml.ModList.get();
+		return mods.isLoaded("cloth_config") || mods.isLoaded("cloth-config");
+		*///?}
+	}
+
 	/** .minecraft, where the battlemusic/ folder lives */
 	public static Path gameDir() {
 		//? if fabric {

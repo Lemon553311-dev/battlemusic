@@ -1,6 +1,8 @@
 package me.lemon553311.battlemusic.state;
 
 import me.lemon553311.battlemusic.BattleMusicClient;
+import me.lemon553311.battlemusic.chat.ChatWarnings;
+import me.lemon553311.battlemusic.chat.ChatWarnings.Problem;
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
@@ -38,6 +40,7 @@ public class BattleStateMachine {
 
 	private final BattleMusicConfig config;
 	private final AudioEngine engine;
+	private final ChatWarnings chatWarnings;
 	private final MusicLibrary library;
 	private final AggroTracker aggro;
 	private final BossDetector bosses;
@@ -58,7 +61,6 @@ public class BattleStateMachine {
 	private long nextProblemNoticeTick;
 	// Null in Heavy Playlist mode. An encounter keeps its original seek points.
 	private Map<Path, Double> battleSeekPoints;
-	private boolean emptySeekNoticeShown;
 
 	private ClientLevel lastWorld;
 	private LocalPlayer lastPlayer;
@@ -87,14 +89,15 @@ public class BattleStateMachine {
 	// why is this even a thing
 	private long clientTick = 0L;
 
-	public BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library) {
-		this(config, engine, library, System::nanoTime,
+	public BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library, ChatWarnings chatWarnings) {
+		this(config, engine, library, chatWarnings, System::nanoTime,
 				new MusicChannel(engine, "regular"), new MusicChannel(engine, "heavy"));
 	}
 
 	BattleStateMachine(BattleMusicConfig config, AudioEngine engine, MusicLibrary library,
-			LongSupplier nanoTime, MusicChannel regularChannel, MusicChannel heavyChannel) {
+			ChatWarnings chatWarnings, LongSupplier nanoTime, MusicChannel regularChannel, MusicChannel heavyChannel) {
 		this.config = config;
+		this.chatWarnings = chatWarnings;
 		this.engine = engine;
 		this.library = library;
 		this.aggro = new AggroTracker(config);
@@ -235,7 +238,7 @@ public class BattleStateMachine {
 			}
 		}
 
-		if (battleActive) tickPlayback(player);
+		if (battleActive) tickPlayback();
 		tickChannels(dt);
 		suppressVanillaMusic(stopVanillaMusic);
 	}
@@ -284,7 +287,7 @@ public class BattleStateMachine {
 		}
 	}
 
-	private void tickPlayback(LocalPlayer player) {
+	private void tickPlayback() {
 		boolean seekMode = battleSeekPoints != null;
 		if (pendingChannel != null) {
 			if (pendingChannel.isReady()) {
@@ -297,7 +300,7 @@ public class BattleStateMachine {
 			if (!pendingChannel.isFinished()) return;
 			// A bad decode was already excluded by the library. Device and I/O
 			// errors may recover, so retry them after a short cooldown.
-			reportPlaybackFailure(player, pendingChannel.getLoaded(), pendingChannel.hasInvalidSeekPoint());
+			reportPlaybackFailure(pendingChannel.getLoaded(), pendingChannel);
 			cancelPendingStart();
 		}
 
@@ -305,7 +308,7 @@ public class BattleStateMachine {
 			continuingPlaylist = activeChannel.completedNaturally() && playingPhase == phase;
 			if (!continuingPlaylist && (seekMode || playingPhase == phase) && activeChannel.getTargetGain() > 0f
 					&& activeChannel.getLoaded() != null) {
-				reportPlaybackFailure(player, activeChannel.getLoaded(), activeChannel.hasInvalidSeekPoint());
+				reportPlaybackFailure(activeChannel.getLoaded(), activeChannel);
 			}
 			activeChannel = null;
 		}
@@ -335,11 +338,7 @@ public class BattleStateMachine {
 			else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
 		}
 		if (track == null) {
-			if (seekMode && !emptySeekNoticeShown) {
-				emptySeekNoticeShown = true;
-				BattleMusicClient.showPlaybackProblem(player, "No playable Seek Mode songs. In Songs, set Heavy starts at and a positive "
-						+ "Frequency for an Ogg Vorbis track.");
-			}
+			chatWarnings.checkLibrary(seekMode);
 			nextTrackAttemptTick = clientTick + LIBRARY_RETRY_TICKS;
 			return;
 		}
@@ -363,11 +362,12 @@ public class BattleStateMachine {
 		if (started) {
 			pendingChannel = next;
 		} else {
-			reportPlaybackFailure(player, track, false);
+			reportPlaybackFailure(track, null);
 		}
 	}
 
-	private void reportPlaybackFailure(LocalPlayer player, Path track, boolean invalidSeekPoint) {
+	private void reportPlaybackFailure(Path track, MusicChannel failed) {
+		boolean invalidSeekPoint = failed != null && failed.hasInvalidSeekPoint();
 		boolean playable = MusicLibrary.isPlayable(track);
 		if (battleSeekPoints != null && (invalidSeekPoint || !playable || Files.notExists(track))) {
 			battleSeekPoints.remove(track);
@@ -375,16 +375,14 @@ public class BattleStateMachine {
 		} else {
 			delayAfterFailure(track);
 		}
+		if (failed != null && failed.hasOutputFailure()) {
+			chatWarnings.report(Problem.AUDIO, null);
+			return;
+		}
 		if (track == null || clientTick < nextProblemNoticeTick) return;
 		nextProblemNoticeTick = clientTick + PROBLEM_NOTICE_TICKS;
-		String file = track.getFileName().toString();
-		if (invalidSeekPoint) {
-			BattleMusicClient.showPlaybackProblem(player, file + " has an invalid Heavy starts at timestamp. Use a point inside the song.");
-		} else if (!playable) {
-			BattleMusicClient.showPlaybackProblem(player, "Could not play " + file + ". Check that it is Ogg Vorbis and see the game log.");
-		} else {
-			BattleMusicClient.showPlaybackProblem(player, "Could not play " + file + ". See the game log for details.");
-		}
+		chatWarnings.report(invalidSeekPoint ? Problem.BAD_SEEK
+				: playable ? Problem.PLAYBACK : Problem.BAD_TRACK, track);
 	}
 
 	private void delayAfterFailure(Path track) {
@@ -410,7 +408,6 @@ public class BattleStateMachine {
 		playingPhase = phase;
 		continuingPlaylist = false;
 		clearResumePoint();
-		if (battleSeekPoints != null) emptySeekNoticeShown = false;
 	}
 
 	private void cancelPendingStart() {
@@ -545,7 +542,6 @@ public class BattleStateMachine {
 	public void onConfigChanged() {
 		bosses.refreshExtraIds();
 		nextTrackAttemptTick = clientTick;
-		if (!battleActive) emptySeekNoticeShown = false;
 		// folder/song volumes from the Songs tab apply to whatever is already
 		// playing, so the tab feels live (gain is baked per audio chunk, so
 		// this takes effect within ~0.1s)

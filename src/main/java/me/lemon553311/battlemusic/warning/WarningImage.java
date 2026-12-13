@@ -87,6 +87,7 @@ final class WarningImage {
 						result.accept(true);
 					} catch (RuntimeException e) {
 						BattleMusicClient.LOGGER.warn("Could not register warning image {}", path, e);
+						BattleMusicClient.onCueFailure(path);
 						result.accept(false);
 					} finally {
 						if (!transferred) image.close();
@@ -95,7 +96,10 @@ final class WarningImage {
 			} catch (IOException | RuntimeException e) {
 				BattleMusicClient.LOGGER.warn("Could not load warning image {}", path, e);
 				client.execute(() -> {
-					if (current.getAsBoolean()) result.accept(false);
+					if (current.getAsBoolean()) {
+						BattleMusicClient.onCueFailure(path);
+						result.accept(false);
+					}
 				});
 			}
 		});

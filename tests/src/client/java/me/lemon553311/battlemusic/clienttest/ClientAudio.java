@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Observes decoded PCM and line lifecycle calls without depending on the host's sound device. */
 final class ClientAudio {
+	volatile boolean failNextOpen;
 	private final List<RecordingAudioLine> recordings = new CopyOnWriteArrayList<>();
 
 	final List<RecordingAudioLine> cues = new CopyOnWriteArrayList<>();
@@ -38,6 +39,10 @@ final class ClientAudio {
 	}
 
 	private SourceDataLine newLine() {
+		if (failNextOpen) {
+			failNextOpen = false;
+			throw new IllegalArgumentException("Simulated unavailable sound output");
+		}
 		RecordingAudioLine line = new RecordingAudioLine(false);
 		recordings.add(line);
 		return (SourceDataLine) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {SourceDataLine.class},

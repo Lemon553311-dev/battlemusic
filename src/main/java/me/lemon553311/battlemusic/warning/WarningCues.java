@@ -115,7 +115,11 @@ public final class WarningCues {
 			sampledWorld = player == null ? null : client.level;
 		}
 		if (player == null) return;
-		if (sound.isFinished() && sound.getLoaded() != null) sound.hardStop();
+		if (sound.isFinished() && sound.getLoaded() != null) {
+			if (sound.hasOutputFailure()) BattleMusicClient.onAudioFailure();
+			else if (!sound.completedNaturally()) BattleMusicClient.onCueFailure(soundPath);
+			sound.hardStop();
+		}
 		sound.setOutputVolume(gain(client));
 		sound.setPaused(client.isPaused());
 		if (client.isPaused()) {
@@ -195,6 +199,7 @@ public final class WarningCues {
 		// A replacement cue can arrive outside a battle, between playlist scans.
 		if (!MusicLibrary.isPlayable(soundPath)) BattleMusicClient.library().rescanIfChanged();
 		if (sound.start(soundPath, false, 0, 0)) sound.fadeTo(1f, 0, false);
+		else BattleMusicClient.onCueFailure(soundPath);
 	}
 
 	private long flashTime() {

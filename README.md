@@ -45,6 +45,17 @@ In **Songs**, enable **Seek Mode** and set **Heavy starts at (seconds)** on any 
 
 The JSON equivalents are `"seekMode": true` and a numeric `"seekSeconds"` in the track's `songSettings` entry. Remove the timestamp to exclude that song from Seek Mode. Heavy Playlist is the default.
 
+## Chat warnings
+
+**General → Chat warnings** is on by default. Battle Music shows setup tips and playback errors in your own chat. These messages stay on your client. Turning them off leaves combat warnings and the game log alone.
+
+- When both playlists are empty, **Open Folder** takes you to `battlemusic/`. Put music in its `Regular Battle/` or `Heavy Battle/` subfolder. A single populated folder works.
+- In **Songs**, **Frequency** controls a track’s relative chance of being picked. Zero excludes it. Seek Mode also needs a **Heavy starts at** timestamp inside the track.
+- **Open settings** opens the mod’s screen with Cloth Config installed. Without Cloth Config, use **Open config folder** to find `battlemusic.json`.
+- A failed track links to your music folder and `latest.log`. Audio device errors link to the issue tracker and your log folder. Review logs for personal information before attaching them to a public issue.
+
+The same warning is shown once per game session, with file errors tracked separately for each file. Empty cue placeholders are intentional and stay quiet.
+
 ## Warning cues
 
 1. Choose **Warning cues** in the settings and click **Open battlemusic folder**.

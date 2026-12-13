@@ -2,6 +2,8 @@ package me.lemon553311.battlemusic;
 
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
+import me.lemon553311.battlemusic.chat.ChatWarnings;
+import me.lemon553311.battlemusic.chat.ClientChat;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import me.lemon553311.battlemusic.warning.WarningCues;
 import me.lemon553311.battlemusic.platform.Platform;
@@ -17,11 +19,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
-//? if >=1.19 {
-import net.minecraft.network.chat.Component;
-//?} else {
-/*import net.minecraft.network.chat.TextComponent;
-*///?}
 import net.minecraft.sounds.SoundSource;
 
 //? if >=1.17 {
@@ -53,6 +50,7 @@ public class BattleMusicClient implements ClientModInitializer {
 	private static MusicLibrary library;
 	private static BattleStateMachine stateMachine;
 	private static WarningCues warningCues;
+	private static ChatWarnings chatWarnings;
 
 	//? if fabric {
 	@Override
@@ -75,10 +73,11 @@ public class BattleMusicClient implements ClientModInitializer {
 		library = new MusicLibrary(Platform.gameDir().resolve(MOD_ID));
 		library.ensureFolders();
 		library.rescan();
+		chatWarnings = ClientChat.create(config, library);
 
         //audio engine
 		audioEngine = new AudioEngine();
-		stateMachine = new BattleStateMachine(config, audioEngine, library);
+		stateMachine = new BattleStateMachine(config, audioEngine, library, chatWarnings);
 
 		warningCues = new WarningCues(config, library.getRootFolder(), audioEngine);
 		warningCues.init();
@@ -115,6 +114,7 @@ public class BattleMusicClient implements ClientModInitializer {
 		boolean connected = packetListener != null && packetListener.getConnection().isConnected();
 		float musicVolume = client.options.getSoundSourceVolume(SoundSource.MASTER)
 				* client.options.getSoundSourceVolume(SoundSource.MUSIC);
+		chatWarnings.tick(connected && client.player != null && client.level != null, audioEngine.initFailed());
 		warningCues.onClientTick(client, connected);
 		stateMachine.onClientTick(connected ? client.player : null, connected ? client.level : null,
 				client.isPaused(), musicVolume,
@@ -157,14 +157,11 @@ public class BattleMusicClient implements ClientModInitializer {
 		if (warningCues != null) warningCues.onHeavyFromLowHp();
 	}
 
-	public static void showPlaybackProblem(LocalPlayer player, String message) {
-		String text = "[Battle Music] " + message;
-		//? if >=26.1 {
-		/*player.sendSystemMessage(Component.literal(text));
-		*///?} else if >=1.19 {
-		player.displayClientMessage(Component.literal(text), false);
-		//?} else {
-		/*player.displayClientMessage(new TextComponent(text), false);
-		*///?}
+	public static void onCueFailure(java.nio.file.Path file) {
+		chatWarnings.report(ChatWarnings.Problem.CUE, file);
+	}
+
+	public static void onAudioFailure() {
+		chatWarnings.report(ChatWarnings.Problem.AUDIO, null);
 	}
 }

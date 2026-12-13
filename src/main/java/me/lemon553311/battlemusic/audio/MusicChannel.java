@@ -84,6 +84,7 @@ public class MusicChannel {
 		volatile boolean finished;
 		volatile boolean completed;
 		volatile boolean invalidSeekPoint;
+		volatile boolean outputFailed;
 
 		Playback(Path path, boolean loop, Double seekSeconds, boolean startHeavy) {
 			this.path = path;
@@ -331,6 +332,11 @@ public class MusicChannel {
 		return current != null && current.invalidSeekPoint;
 	}
 
+	public boolean hasOutputFailure() {
+		Playback current = playback;
+		return current != null && current.outputFailed;
+	}
+
 	public synchronized long getPlaybackFrame() {
 		return playback == null ? stoppedFrame : playback.frame();
 	}
@@ -491,9 +497,16 @@ public class MusicChannel {
 
 			if (!awaitPlayback(current, false)) return;
 			AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false);
-			line = lineFactory.get(new DataLine.Info(SourceDataLine.class, format));
-			line.open(format, SAMPLES_PER_CHUNK * channels * 2 * 2);
-			if (!attachLine(current, line, cursor)) return;
+			// Java Sound initializes lazily. Report device setup failures separately
+			// from bad Vorbis data and leave the song eligible for retries.
+			try {
+				line = lineFactory.get(new DataLine.Info(SourceDataLine.class, format));
+				line.open(format, SAMPLES_PER_CHUNK * channels * 2 * 2);
+				if (!attachLine(current, line, cursor)) return;
+			} catch (LineUnavailableException | RuntimeException | LinkageError e) {
+				current.outputFailed = true;
+				throw e;
+			}
 			BattleMusicClient.debug("[{}] ready: {} ({} Hz, frame {}, loop={})", name, path.getFileName(),
 					sampleRate, cursor, current.loop);
 			current.ready = true;

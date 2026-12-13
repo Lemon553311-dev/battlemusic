@@ -33,6 +33,7 @@ public final class WarningFiles {
 			return Files.isRegularFile(path) && Files.size(path) > 0;
 		} catch (IOException e) {
 			BattleMusicClient.LOGGER.warn("Could not inspect warning file {}", path, e);
+			BattleMusicClient.onCueFailure(path);
 			return false;
 		}
 	}

@@ -91,6 +91,7 @@ public class BattleMusicConfig {
 	public boolean enabled = true;
 	/** Verbose [DBG] logging */
 	public boolean debug = false;
+	public boolean chatWarnings = true;
 
 	// Warning cues. Transparency is a percentage, with 100 fully invisible.
 	public boolean warningCuesEnabled = false;
@@ -126,7 +127,7 @@ public class BattleMusicConfig {
 	// Only sessions started with an unreadable config need a recovery copy.
 	private transient boolean preserveOriginal;
 
-	boolean usingRecoveryDefaults() {
+	public boolean usingRecoveryDefaults() {
 		return preserveOriginal;
 	}
 

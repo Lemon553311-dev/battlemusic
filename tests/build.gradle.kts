@@ -62,6 +62,7 @@ val copyProdSlice = tasks.register<Sync>("copyProdSlice") {
 	from(production ?: rootProject.file("src/main/java")) {
 		include(
 			"me/lemon553311/battlemusic/config/BattleMusicConfig.java",
+			"me/lemon553311/battlemusic/chat/ChatWarnings.java",
 			"me/lemon553311/battlemusic/config/SettingInputs.java",
 			"me/lemon553311/battlemusic/audio/AudioEngine.java",
 			"me/lemon553311/battlemusic/audio/MusicChannel.java",

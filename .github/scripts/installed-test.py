@@ -31,7 +31,8 @@ def verify_jar(path, version, loader):
         if bad:
             raise ValueError(f"{path} failed CRC check at {bad}")
         required = {MIXINS, BASE + "BattleMusicClient.class", BASE + "warning/WarningCues.class",
-                    BASE + "mixin/ClientPacketListenerMixin.class"}
+                    BASE + "chat/ChatWarnings.class", BASE + "chat/ClientChat.class",
+                    BASE + "mixin/ClientPacketListenerMixin.class", BASE + "mixin/ChatSettingsMixin.class"}
         missing = required.difference(jar.namelist())
         if missing:
             raise ValueError(f"Missing jar entries: {sorted(missing)}")
@@ -45,8 +46,9 @@ def verify_jar(path, version, loader):
                 if header[:4] != b"\xca\xfe\xba\xbe" or int.from_bytes(header[6:], "big") != java + 44:
                     raise ValueError(f"Expected Java {java} bytecode in {entry}, got {header.hex()}")
         config = json.loads(jar.read(MIXINS))
-        if "ClientPacketListenerMixin" not in config.get("client", ()):
-            raise ValueError("Missing client packet mixin")
+        for mixin in ("ClientPacketListenerMixin", "ChatSettingsMixin"):
+            if mixin not in config.get("client", ()):
+                raise ValueError(f"Missing client mixin {mixin}")
         if loader == "fabric":
             registered = MIXINS in json.loads(jar.read("fabric.mod.json"))["mixins"]
         elif loader == "forge" or game == (1, 20, 1):
