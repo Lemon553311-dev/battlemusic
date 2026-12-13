@@ -57,7 +57,7 @@ pluginManagement {
 	}
 	plugins {
 		id("com.modrinth.minotaur") version "2.10.0"
-		id("net.darkhax.curseforgegradle") version "1.3.32"
+		id("net.darkhax.curseforgegradle") version "1.3.33"
 		// Builds every <=1.21.8 target on all three loaders (the platform comes
 		// from loom.platform in versions/<id>/gradle.properties). Cannot build
 		// 26.1+ - it requires mappings that no longer exist there (upstream
@@ -66,13 +66,13 @@ pluginManagement {
 		// breaks Kotlin DSL accessor generation for every target.
 		id("dev.architectury.loom") version "1.17.494"
 		id("net.fabricmc.fabric-loom") version "1.20.1"   // build.fabric26.gradle.kts only
-		id("net.neoforged.moddev") version "2.0.147"      // build.neoforge26.gradle.kts only
+		id("net.neoforged.moddev") version "2.0.150"      // build.neoforge26.gradle.kts only
 	}
 }
 
 plugins {
 	// Stonecutter: one source tree -> a jar per Minecraft version AND loader.
-	id("dev.kikugie.stonecutter") version "0.9.6"
+	id("dev.kikugie.stonecutter") version "0.10.1"
 	// CI provisions the toolchains through setup-java. Local builds can download them.
 	if (!providers.gradleProperty("ciToolchains").isPresent) {
 		id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"

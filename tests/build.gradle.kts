@@ -13,7 +13,7 @@ repositories {
 	mavenCentral()
 }
 
-val lwjglVersion = "3.3.3"
+val lwjglVersion = "3.4.3"
 val osName = providers.systemProperty("os.name").get().lowercase()
 val architecture = providers.systemProperty("os.arch").get().lowercase()
 val arm64 = architecture in setOf("aarch64", "arm64")
@@ -31,7 +31,7 @@ val lwjglNatives = when {
 
 dependencies {
 	// BattleMusicConfig is Gson-based.
-	implementation("com.google.code.gson:gson:2.10.1")
+	implementation("com.google.code.gson:gson:2.15.0")
 	implementation("org.lwjgl:lwjgl:$lwjglVersion")
 	implementation("org.lwjgl:lwjgl-stb:$lwjglVersion")
 	testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:$lwjglNatives")
