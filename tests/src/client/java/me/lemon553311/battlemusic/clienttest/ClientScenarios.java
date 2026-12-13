@@ -176,7 +176,10 @@ final class ClientScenarios {
 	}
 
 	private void expectFlash(String file, int width, int height) throws Exception {
-		client.await("the uploaded " + file + " texture", 10, () -> activeWarning() != null);
+		client.await("the uploaded " + file + " texture", 10, () -> {
+			Object image = activeWarning();
+			return image != null && read(image, "id").toString().endsWith("/" + file);
+		});
 		client.onClient(() -> {
 			Object image = activeWarning();
 			require(read(image, "id").toString().endsWith("/" + file), "Wrong warning texture");
@@ -210,19 +213,34 @@ final class ClientScenarios {
 		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
 		Files.write(low, new byte[] {1, 2, 3});
 		fireLowHpWarning();
-		checkCue(0);
+		client.await("the first alert to reach the output", 8,
+				() -> audio.cues.size() == 1 && audio.cues.get(0).hasSignal());
+		RecordingAudioLine first = audio.cues.get(0);
+		int initial = first.lastPeak();
+		try {
+			require(initial > 1750 && initial < 2400, "Alert did not start at half volume");
+			client.onClient(() -> {
+				RunningClient.field(client.config(), "warningVolumePercent").setInt(client.config(), 0);
+				return null;
+			});
+			client.await("the live warning gain to reach zero", 5,
+					() -> read(read(client.feature("warningCues"), "sound"), "outputVolume").equals(0f));
+		} finally {
+			first.releaseWrite();
+		}
+		awaitClosed(first);
+		report.observe("live cue mute: peak " + initial + " -> " + first.lastPeak());
+		require(first.wasDrained() && first.bytesWritten() == 48000 && first.lastPeak() == 0,
+				"Muting the cue must silence the remaining PCM on the same line");
 		quietForTicks(audio.count(), 12, "warning cue entered a playlist");
 		require(client.onClient(this::activeWarning) == null, "A corrupt PNG produced a flash");
 
 		// Muting the sound must leave a replacement PNG usable on the very next warning.
 		writePng(low, 32, 16);
-		client.onClient(() -> {
-			RunningClient.field(client.config(), "warningVolumePercent").setInt(client.config(), 0);
-			return null;
-		});
 		fireLowHpWarning();
 		expectFlash("low_hp.png", 32, 16);
 		long started = client.onClient(() -> (Long) read(client.feature("warningCues"), "startedNanos"));
+		WarningPixels.check(workspace, report);
 		client.await("the image-only flash to expire", 8, () -> activeWarning() == null);
 		long elapsed = (System.nanoTime() - started) / 1_000_000;
 		report.observe("transition + hold + fade=" + elapsed + "ms");
@@ -301,6 +319,7 @@ final class ClientScenarios {
 	private void testOneTotemWarning() throws Exception {
 		toggle("One totem left warning", "oneTotemWarning", true, false);
 		toggle("One totem left warning", "oneTotemWarning", false, true);
+		toggle("Low HP warning", "lowHpWarning", false, true);
 		int start = audio.count();
 		server.command("give @a minecraft:totem_of_undying 2");
 		awaitTotems(2);
@@ -308,19 +327,67 @@ final class ClientScenarios {
 		awaitTotems(1);
 		quietForTicks(start, 15, "inventory move started battle music");
 		require(client.onClient(this::activeWarning) == null && audio.cues.size() == 2, "Inventory move alone fired the alert");
+
+		// The old detector mistook removing a totem near ordinary damage for a real pop.
 		server.command("give @a minecraft:totem_of_undying 1");
 		awaitTotems(2);
 		server.command("effect give @a minecraft:instant_damage 1 0 true", "clear @a minecraft:totem_of_undying 1");
 		awaitTotems(1);
-		client.await("damage with a totem drop", 10, () -> health() < 20);
-		expectFlash("one_totem.png", 12, 24);
-		client.await("the one-totem flash to expire", 8, () -> activeWarning() == null);
-		checkCue(2);
-		require(audio.count() == start, "Non-player damage started PvP music");
+		client.await("the nonlethal hit", 10, () -> health() == 14f);
+		quietForTicks(start, 20, "Non-player damage started PvP music");
+		require(client.onClient(this::activeWarning) == null && audio.cues.size() == 2,
+				"Ordinary damage near an inventory move fired the last-totem alert");
+		report.observe("14 HP and one manually removed totem produced no alert");
 		server.command("clear @a minecraft:totem_of_undying");
 		awaitTotems(0);
 		heal();
+
+		// When low HP and the last spare coincide, prefer the totem image. Either image
+		// should still work on its own and the shared sound must play exactly once.
+		Path root = client.onClient(() -> (Path) call(client.library(), "getRootFolder"));
+		popTotem(true);
+		Files.write(root.resolve("low_hp.png"), new byte[0]);
+		popTotem(true);
+		writePng(root.resolve("low_hp.png"), 40, 20);
+		Files.write(root.resolve("one_totem.png"), new byte[0]);
+		popTotem(false);
 		toggle("Enable warning cues", "warningCuesEnabled", true, false);
+	}
+
+	private void popTotem(boolean totemImage) throws Exception {
+		// Fill the selected slot and keep a spare. Only the server's death protection
+		// can consume the equipped totem between the two inventory observations.
+		server.command("clear @a", "give @a minecraft:totem_of_undying 2");
+		awaitTotems(2);
+		client.await("a totem in the selected slot", 10, () -> !mainHandEmpty());
+		RecordingAudioLine regular = startPair("regular.ogg");
+		int firstCue = audio.cues.size();
+		int nextTrack = audio.count();
+		server.command("effect give @a minecraft:instant_damage 1 2 true");
+		awaitTotems(1);
+		client.await("survival via a consumed totem", 10,
+				() -> mainHandEmpty() && health() > 0 && health() < 8 && absorption() > 0);
+		report.observe(client.onClient(() -> "totems 2 -> 1, absorption=" + absorption() + " " + client.snapshot()));
+		if (totemImage) expectFlash("one_totem.png", 12, 24);
+		else expectFlash("low_hp.png", 40, 20);
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", nextTrack);
+		awaitClosed(regular);
+		client.await("the combined flash to expire", 8, () -> activeWarning() == null);
+		checkCue(firstCue);
+		require(audio.cues.size() == firstCue + 1, "The same hit played multiple warning sounds");
+		server.command("kill @e[type=minecraft:creeper]", "effect clear @a", "clear @a minecraft:totem_of_undying");
+		awaitTotems(0);
+		client.await("totem effects to clear", 10, () -> absorption() == 0f);
+		heal();
+		awaitClosed(heavy);
+	}
+
+	private boolean mainHandEmpty() throws Exception {
+		return (Boolean) call(call(client.player(), "getMainHandItem"), "isEmpty");
+	}
+
+	private float absorption() throws Exception {
+		return ((Number) call(client.player(), "getAbsorptionAmount")).floatValue();
 	}
 
 	private void testPvp() throws Exception {
@@ -353,10 +420,41 @@ final class ClientScenarios {
 			require(client.onClient(() -> health() == 17f), "Third player hit should remove exactly 1 HP");
 			awaitClosed(heavy);
 			require(client.onClient(() -> combatLeft() == 0.0), "PvP ended before its timeout");
-			server.command("kick @a[tag=!subject] Duel complete");
+
+			// A one-point hit is indistinguishable from the tracker's masked-hit fallback.
+			// Strength II raises an unarmed hit to 7 HP. Test the default threshold
+			// against both red hearts and absorption with an empty damage window.
+			client.onClient(() -> {
+				RunningClient.field(client.config(), "playerDamageThresholdHp").setDouble(client.config(), 6.0);
+				return null;
+			});
+			server.command("effect give @a[tag=!subject] minecraft:strength 60 1 true");
+			testStrongHit(opponent, 4, false);
+			testStrongHit(opponent, 5, true);
+			server.command("effect clear @a[tag=subject]", "kick @a[tag=!subject] Duel complete");
 		}
 		client.await("opponent to leave", 20, () -> client.livingEntities("RemotePlayer").isEmpty());
 		heal();
+	}
+
+	private void testStrongHit(Opponent opponent, int index, boolean absorbed) throws Exception {
+		heal();
+		server.command("tp @a[tag=subject] 0.5 100 0.5", "tp @a[tag=!subject] 0.5 100 -1.5 0 0");
+		if (absorbed) server.command("effect give @a[tag=subject] minecraft:absorption 30 1 true");
+		client.await("a clean PvP damage window", 15,
+				() -> recentDamage() == 0.0 && combatLeft() == 0.0 && absorption() == (absorbed ? 8f : 0f));
+		int start = audio.count();
+		quietForTicks(start, 12, "A new PvP fight started before the opponent attacked");
+		report.observe(client.onClient(() -> "before hit: absorption=" + absorption() + " " + client.snapshot()));
+		opponent.hit(index);
+		client.await("7 HP attributed to a single " + (absorbed ? "absorbed" : "ordinary") + " player hit", 12,
+				() -> health() == (absorbed ? 20f : 13f) && absorption() == (absorbed ? 1f : 0f)
+						&& recentDamage() == 7.0 && combatLeft() > 0);
+		report.observe(client.onClient(() -> "after hit: absorption=" + absorption() + " " + client.snapshot()));
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
+		awaitClosed(heavy);
+		require(client.onClient(() -> combatLeft() == 0.0 && recentDamage() == 7.0),
+				"PvP timeout or damage attribution changed after the hit");
 	}
 
 	private double recentDamage() throws Exception {
@@ -386,6 +484,21 @@ final class ClientScenarios {
 	}
 
 	private void testInvalidSeek() throws Exception {
+		// A saved split may outlive the longer version of a song. An unrelated
+		// edit must still be savable in Heavy Playlist mode without rounding a weight.
+		song(0.4, 1, 0, 2.0);
+		client.onClient(() -> call(client.config(), "save"));
+		toggle("Debug logging", "debug", true, false);
+		client.onClient(() -> {
+			Object saved = ((java.util.Map<?, ?>) read(client.savedConfig(), "songSettings"))
+					.get("Regular Battle/regular.ogg");
+			report.observe("after unrelated save: split=" + read(saved, "seekSeconds") + " weight=" + read(saved, "weight"));
+			require(Double.valueOf(2.0).equals(read(saved, "seekSeconds"))
+					&& Double.valueOf(0.4).equals(read(saved, "weight")), "Unrelated save changed song settings");
+			return null;
+		});
+		song(50, 1, 0, 0.5);
+		toggle("Debug logging", "debug", false, true);
 		toggle("Seek Mode", "seekMode", false, true);
 		song(50, 1, 0, 2.0);
 		int start = audio.count();
@@ -474,23 +587,16 @@ final class ClientScenarios {
 		String section = heavy ? "Heavy" : "Regular";
 		try {
 			client.await(section + " to loop on the expected side of frame " + SEEK_FRAME, 15, () -> {
+				if (track.flushCount() != (heavy ? 1 : 0)) return false;
+				require(track.seekFailure() == null, section + " PCM mismatch: " + track.seekFailure());
 				long frame = frame(channelPlaying("regular.ogg"));
-				return track.flushCount() == (heavy ? 1 : 0)
-						&& (heavy ? frame >= SEEK_FRAME && frame < 2 * SEEK_FRAME : frame >= 0 && frame < SEEK_FRAME)
-						&& track.sectionBytes() > SEEK_FRAME * 4
-						&& track.lowChunks() + track.highChunks() >= 4;
+				return (heavy ? frame >= SEEK_FRAME && frame < 2 * SEEK_FRAME : frame >= 0 && frame < SEEK_FRAME)
+						&& track.verifiedSeekLoops() >= 2;
 			});
 		} finally {
 			report.observe(section + " Hz=" + track.lastFrequency() + " bytes=" + track.sectionBytes()
-					+ " flushes=" + track.flushCount() + " 440Hz blocks=" + track.lowChunks()
-					+ " 880Hz blocks=" + track.highChunks());
-		}
-		if (heavy) {
-			require(track.highChunks() >= 4 && track.lowChunks() == 0,
-					"Heavy must play only the 880 Hz section after the seek");
-		} else {
-			require(track.lowChunks() >= 4 && track.highChunks() == 0,
-					"Regular must play only the 440 Hz section before the seek");
+					+ " flushes=" + track.flushCount() + " verified loops=" + track.verifiedSeekLoops()
+					+ " PCM error=" + track.seekFailure());
 		}
 	}
 
@@ -553,11 +659,11 @@ final class ClientScenarios {
 	}
 
 	private void toggle(String label, String setting, boolean before, boolean after) throws Exception {
+		client.saveToggle(label, before, after);
 		client.onClient(() -> {
-			client.saveToggle(label, before, after);
 			report.observe(label + "=" + read(client.config(), setting));
 			require(Boolean.valueOf(after).equals(read(client.config(), setting)), label + " did not apply live");
-			require(client.savedSetting(setting) == after, label + " did not persist when reloaded from disk");
+			require(Boolean.valueOf(after).equals(read(client.savedConfig(), setting)), label + " did not persist when reloaded from disk");
 			return null;
 		});
 	}

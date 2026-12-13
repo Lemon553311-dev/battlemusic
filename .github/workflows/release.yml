@@ -29,11 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
+      installations: ${{ steps.targets.outputs.installations }}
     steps:
       - uses: actions/checkout@v6
       - run: python3 -m unittest discover -s .github/scripts
       - id: targets
-        run: echo "matrix=$(python3 .github/scripts/client-test.py --matrix)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "matrix=$(python3 .github/scripts/client-test.py --matrix)" >> "$GITHUB_OUTPUT"
+          echo "installations=$(python3 .github/scripts/client-test.py --installations)" >> "$GITHUB_OUTPUT"
 
   client-tests:
     needs: targets
@@ -108,9 +111,58 @@ jobs:
       - name: Require matching JUnit cases and complete Minecraft reports
         run: python3 .github/scripts/client-test.py --summary reports
 
+  installed:
+    name: Installed ${{ matrix.game }} (${{ matrix.loader }})
+    needs: [targets, build]
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix: ${{ fromJSON(needs.targets.outputs.installations) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          name: battlemusic-jars-${{ matrix.target }}
+          path: release
+      - uses: actions/setup-java@v5
+        id: game-java
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare virtual display and pinned launcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth x11-xserver-utils libgl1-mesa-dri libflite1 libegl1 libegl-mesa0 mesa-vulkan-drivers
+          curl --retry 4 -fsSL https://github.com/headlesshq/headlessmc/releases/download/3.0.0-RC9/headlessmc.jar -o headlessmc.jar
+          echo 'a343a7c51e48c566a5cd408bd0012ddf091ea105ecc31daff00af600d3a7218a  headlessmc.jar' | sha256sum --check
+      - name: Launch the collected jar with required dependencies only
+        env:
+          GAME_JAVA_HOME: ${{ steps.game-java.outputs.path }}
+          HMC_JAR: headlessmc.jar
+          GAME: ${{ matrix.game }}
+          LOADER_VERSION: ${{ matrix.loader }}
+          API_VERSION: ${{ matrix.api }}
+        run: python3 -u .github/scripts/installed-test.py "$GAME" "$LOADER_VERSION" "$API_VERSION" release/*.jar
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: installed-${{ matrix.game }}-${{ matrix.loader }}
+          path: |
+            build/installed-tests/*/*/launch.log
+            build/installed-tests/*/*/passed.txt
+            build/installed-tests/*/*/run/logs/
+            build/installed-tests/*/*/run/crash-reports/
+            build/installed-tests/*/*/run/config/battlemusic.json
+
   # Reuse the exact jars built by the successful matrix jobs.
   publish:
-    needs: [targets, build, client-tests, verification]
+    needs: [targets, build, client-tests, verification, installed]
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_test)
     strategy: *targets
     runs-on: ubuntu-latest

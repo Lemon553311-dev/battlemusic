@@ -1,133 +1,143 @@
 package me.lemon553311.battlemusic.warning;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * Damage-gated 2 -> 1 edge detection, tick by tick. No Minecraft types.
- */
+/** A local activation and an inventory change must refer to the same pop. */
 class TotemEdgeDetectorTest {
+	private final TotemEdgeDetector edge = new TotemEdgeDetector();
 
-	private TotemEdgeDetector edge;
-
-	@BeforeEach
-	void setUp() {
-		edge = new TotemEdgeDetector();
-	}
-
-	/** First sample only sets the baseline, never fires. */
 	@Test
 	void baselineNeverFires() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1));
+		assertFalse(edge.update(true, 1));
+		assertFalse(edge.update(false, 1));
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
 	}
 
-	/** A real pop (damage + 2 -> 1) fires exactly once. */
 	@Test
-	void realPopFiresOnce() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(10, 2)); // damage lands, count unchanged
-		assertTrue(edge.update(10, 1)); // the pop
-		assertFalse(edge.update(10, 1));
-		assertFalse(edge.update(0, 1));
+	void realPopFiresOnceEvenWithDuplicatePackets() {
+		assertFalse(edge.update(false, 2));
+		assertTrue(edge.update(true, 1));
+		assertFalse(edge.update(true, 1));
+		assertFalse(edge.update(false, 1));
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1), "the previous pop cannot authorize a manual transfer");
 	}
 
-	/** A 3 -> 1 collapse is an inventory move, never a pop. */
+	@Test
+	void newPopAfterRestockingCanFireAgain() {
+		assertFalse(edge.update(false, 2));
+		assertTrue(edge.update(true, 1));
+		assertFalse(edge.update(false, 2));
+		assertTrue(edge.update(true, 1));
+	}
+
 	@Test
 	void bigDropNeverFires() {
-		assertFalse(edge.update(0, 3));
-		assertFalse(edge.update(0, 1));
-		for (int i = 0; i < 30; i++) {
-			assertFalse(edge.update(0, 1));
-		}
+		assertFalse(edge.update(false, 3));
+		assertFalse(edge.update(true, 1));
+		assertFalse(edge.update(true, 1));
+		assertFalse(edge.update(false, 0));
 	}
 
-	/** Moving one totem into a chest (2 -> 1, no damage) stays silent. */
 	@Test
-	void chestMoveStaysSilent() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1));
-		for (int i = 0; i < 30; i++) {
-			assertFalse(edge.update(0, 1));
+	void earlierPopCannotAuthorizeManualTransferInEitherPacketOrder() {
+		for (int eventTick = 0; eventTick <= 2; eventTick++) {
+			edge.reset();
+			assertFalse(edge.update(false, 3));
+			assertFalse(edge.update(eventTick == 0, 3));
+			assertFalse(edge.update(eventTick == 1, 2));
+			assertFalse(edge.update(eventTick == 2, 2));
+			assertFalse(edge.update(false, 1), "3 -> 2 event arrived on tick " + eventTick);
 		}
 	}
 
-	/** Damage packet landing a few ticks after the drop still fires. */
 	@Test
-	void lateDamagePacketStillFires() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1)); // drop first, no damage yet
-		for (int i = 0; i < 4; i++) {
-			assertFalse(edge.update(0, 1));
-		}
-		assertTrue(edge.update(10, 1)); // damage arrives late
-		assertFalse(edge.update(10, 1));
+	void consecutivePopsWarnOnlyForTheLastSpare() {
+		assertFalse(edge.update(false, 3));
+		assertFalse(edge.update(true, 2));
+		assertFalse(edge.update(true, 2));
+		assertTrue(edge.update(false, 1));
+		assertFalse(edge.update(true, 0));
 	}
 
-	/** Damage long before the drop does not authorize it. */
 	@Test
-	void staleDamageDoesNotAuthorizeDrop() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(10, 2)); // a fight, long ago
-		for (int i = 0; i < 30; i++) {
-			assertFalse(edge.update(0, 2));
-		}
-		assertFalse(edge.update(0, 1)); // chest move much later
-		for (int i = 0; i < 15; i++) {
-			assertFalse(edge.update(0, 1));
-		}
+	void chestMoveAndOrdinaryDamageStaySilentWithoutActivation() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS + 1, 1);
 	}
 
-	/** Picking a totem back up clears a pending drop. */
+	@Test
+	void activationBeforeSlotSyncMatchesAtLastValidTick() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(true, 2));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS - 1, 2);
+		assertTrue(edge.update(false, 1));
+		assertFalse(edge.update(false, 1));
+	}
+
+	@Test
+	void slotSyncBeforeActivationMatchesAtLastValidTick() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS - 1, 1);
+		assertTrue(edge.update(true, 1));
+		assertFalse(edge.update(true, 1));
+	}
+
+	@Test
+	void staleActivationDoesNotAuthorizeDrop() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(true, 2));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS, 2);
+		assertFalse(edge.update(false, 1));
+	}
+
+	@Test
+	void staleDropDoesNotMatchActivation() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS, 1);
+		assertFalse(edge.update(true, 1));
+	}
+
 	@Test
 	void pickupClearsPendingDrop() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1)); // pending...
-		assertFalse(edge.update(0, 2)); // ...picked back up, pending cleared
-		assertFalse(edge.update(0, 1)); // moved again, still no damage
-		for (int i = 0; i < 15; i++) {
-			assertFalse(edge.update(0, 1));
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		waitTicks(TotemEdgeDetector.SYNC_TICKS, 1);
+	}
+
+	@Test
+	void activationOnSameTickAsPickupDoesNotFirePendingAlert() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		assertFalse(edge.update(true, 2));
+		assertFalse(edge.update(false, 1));
+	}
+
+	@Test
+	void resetClearsBothHalvesOfPendingPopAndRearmsBaseline() {
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(true, 2));
+		edge.reset();
+		assertFalse(edge.update(false, 2));
+		assertFalse(edge.update(false, 1));
+		edge.reset();
+		assertFalse(edge.update(true, 1));
+		assertFalse(edge.update(false, 2));
+		assertTrue(edge.update(true, 1));
+	}
+
+	private void waitTicks(int ticks, int count) {
+		for (int i = 0; i < ticks; i++) {
+			assertFalse(edge.update(false, count), "unexpected alert on waiting tick " + (i + 1));
 		}
-	}
-
-	/** Reset rearms the baseline. */
-	@Test
-	void resetRearmsBaseline() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1));
-		edge.reset();
-		assertFalse(edge.update(0, 1)); // new baseline, never fires
-		assertFalse(edge.update(10, 2));
-		assertTrue(edge.update(10, 1));
-	}
-
-	@Test
-	void damageOnSameTickAsPickupDoesNotFirePendingAlert() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(0, 1));
-		assertFalse(edge.update(10, 2));
-	}
-
-	@Test
-	void resetDropsOldDamageAndBaselinesExistingHurtTime() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(10, 2));
-		edge.reset();
-		assertFalse(edge.update(10, 2));
-		assertFalse(edge.update(9, 1));
-	}
-
-	/** Hurt-time decay (10 -> 9 -> 8 ...) is not a new hit. */
-	@Test
-	void hurtTimeDecayDoesNotRefire() {
-		assertFalse(edge.update(0, 2));
-		assertFalse(edge.update(10, 2));
-		assertFalse(edge.update(9, 2));
-		assertFalse(edge.update(8, 2));
-		assertTrue(edge.update(8, 1)); // still within the damage window
 	}
 }

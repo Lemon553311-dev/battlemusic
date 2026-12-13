@@ -35,6 +35,9 @@ public class PlayerDamageTracker {
 	private static final double SCAN_INFLATE = 6.0;
 	// how long a melee/projectile threat stays fresh for attribution (~0.4s of lag)
 	private static final long LATENCY_TICKS = 8L;
+	// The damage event, health and absorption can arrive in separate client ticks.
+	// Keep the matching interval shorter than vanilla's normal damage cooldown.
+	private static final long SYNC_TICKS = 3L;
 	// HP used when a hit landed (hurtTime edge) but no loss of health or absorption was visible
 	private static final double NOMINAL_MASKED_HP = 1.0;
 	private static final double MAX_SINGLE_HIT_HP = 20.0;
@@ -48,6 +51,7 @@ public class PlayerDamageTracker {
 
 	// rolling window of attributed pvp damage
 	private final Deque<DmgEvent> window = new ArrayDeque<>();
+	private DmgEvent pendingHit;
 
 	private float lastSelfHealth = Float.NaN;
 	private float lastAbsorption;
@@ -109,46 +113,31 @@ public class PlayerDamageTracker {
 			return;
 		}
 
-		//? if >=1.19.4 {
-		DamageSource source = player.getLastDamageSource();
-		if (source != lastDamageSource) {
-			lastDamageSource = source;
-			pendingDamageSource = source;
-			pendingDamageTick = now;
-		}
-		//?}
-
-		// continuously watch for nearby melee swings / player projectiles so a hit
-		// observed a tick or two late can still be attributed
-		observeThreats(player, world, now);
-
-		// rising edge on hurtTime = a damage instance landed this tick. more reliable
-		// than diffing health (survives absorption / instant regen)
-		final boolean freshHit = hurt > lastHurtTime;
-		final float drop = Math.max(0f, lastSelfHealth - cur) + Math.max(0f, lastAbsorption - absorption);
-
-		if (freshHit && attributableToPlayer(player, now)) {
-			double amount = drop > 0.01f ? drop : NOMINAL_MASKED_HP;
-			amount = Math.min(amount, MAX_SINGLE_HIT_HP);
-			addDamage(now, amount);
-			receivedThisTick = true;
-			BattleMusicClient.debug("PvP hit attributed: {} HP (melee#{} proj#{}) -> window {} HP",
-					String.format(java.util.Locale.ROOT, "%.1f", amount),
-					lastMeleeAttackerId, lastProjectileAttackerId,
-					String.format(java.util.Locale.ROOT, "%.1f", recentDamage));
-		}
-
-		lastSelfHealth = cur;
-		lastAbsorption = absorption;
-		lastHurtTime = hurt;
-
-		// expire window entries older than the configured window
+		// Expire before checking whether a delayed update crosses the threshold.
 		long windowTicks = Math.max(1L, Math.round(config.playerDamageWindowSeconds * 20.0));
 		while (!window.isEmpty() && now - window.peekFirst().tick > windowTicks) {
 			recentDamage -= window.pollFirst().amount;
 		}
 		if (recentDamage < 0.0) recentDamage = 0.0;
+		if (pendingHit != null && (now - pendingHit.tick > Math.min(SYNC_TICKS, windowTicks)
+				|| (pendingHit.hurt && hurt == 0))) {
+			pendingHit = null;
+		}
+		observeThreats(player, world, now);
 
+		// Both a damage event and a health update can reset hurtTime to 10.
+		// A second packet can therefore leave it unchanged, or raise it again.
+		Source source = takeSource(player, now);
+		boolean hit = hurt > lastHurtTime || source != Source.UNKNOWN;
+		float hpLoss = Math.max(0f, lastSelfHealth - cur);
+		float absorptionLoss = Math.max(0f, lastAbsorption - absorption);
+		if (hit || hpLoss > 0 || absorptionLoss > 0) {
+			reconcile(player, now, hit, source, hpLoss, absorptionLoss);
+		}
+
+		lastSelfHealth = cur;
+		lastAbsorption = absorption;
+		lastHurtTime = hurt;
 		triggered = recentDamage >= config.playerDamageThresholdHp;
 	}
 
@@ -194,17 +183,80 @@ public class PlayerDamageTracker {
 		}
 	}
 
-	// decide whether this tick's hit can be pinned on a player
-	private boolean attributableToPlayer(LocalPlayer self, long now) {
+	private enum Source { UNKNOWN, PLAYER, OTHER }
+
+	// A fresh server source wins over the nearby-attack heuristic, including
+	// when the health update arrived before the server identified the attacker.
+	private Source takeSource(LocalPlayer player, long now) {
 		//? if >=1.19.4 {
-		if (pendingDamageSource != null) {
+		DamageSource source = player.getLastDamageSource();
+		if (source != lastDamageSource) {
+			lastDamageSource = source;
+			pendingDamageSource = source;
+			pendingDamageTick = now;
+		}
+		if (pendingDamageSource != null && player.hurtTime > 0) {
 			Entity attacker = pendingDamageSource.getEntity();
 			pendingDamageSource = null;
 			if (now - pendingDamageTick <= LATENCY_TICKS) {
-				return attacker instanceof Player && attacker.getId() != self.getId();
+				return attacker instanceof Player && attacker.getId() != player.getId()
+						? Source.PLAYER : Source.OTHER;
 			}
 		}
 		//?}
+		return Source.UNKNOWN;
+	}
+
+	private void reconcile(LocalPlayer player, long now, boolean hit, Source source,
+			float hpLoss, float absorptionLoss) {
+		boolean loss = hpLoss > 0 || absorptionLoss > 0;
+		boolean environmental = source == Source.UNKNOWN && environmentalCauseActive(player);
+		// Match each component of the damage once. A second source or another
+		// loss from the same pool belongs to a different damage instance.
+		boolean join = pendingHit != null
+				&& (hpLoss == 0 || pendingHit.health == 0)
+				&& (absorptionLoss == 0 || pendingHit.absorption == 0)
+				&& (source == Source.UNKNOWN || pendingHit.source == Source.UNKNOWN)
+				&& (!environmental || pendingHit.source == Source.OTHER)
+				// A health update may raise hurtTime again as part of the same hit.
+				&& (!hit || !pendingHit.hurt || source != Source.UNKNOWN || loss);
+		if (!join) pendingHit = new DmgEvent(now);
+		pendingHit.health += hpLoss;
+		pendingHit.absorption += absorptionLoss;
+		if (hit && !pendingHit.hurt) {
+			pendingHit.hurt = true;
+			pendingHit.attributed = nearbyAttack(player, now);
+		}
+		if (source != Source.UNKNOWN) {
+			pendingHit.source = source;
+			pendingHit.attributed = source == Source.PLAYER;
+		}
+		// A loss on its own (e.g. expiring absorption) never starts PvP.
+		if (!pendingHit.hurt) {
+			if (environmental) pendingHit = null;
+			return;
+		}
+
+		// Replace the provisional amount in the original window entry. A
+		// correction should wake combat on a threshold crossing without
+		// treating every late packet as another hit for the timeout.
+		double old = pendingHit.amount;
+		double measured = pendingHit.health + pendingHit.absorption;
+		double amount = pendingHit.attributed
+				? Math.min(measured > 0.01 ? measured : NOMINAL_MASKED_HP, MAX_SINGLE_HIT_HP) : 0.0;
+		if (amount == old) return;
+		if (old == 0) window.addLast(pendingHit);
+		if (amount == 0) window.removeLast();
+		pendingHit.amount = amount;
+		double before = recentDamage;
+		recentDamage += amount - old;
+		receivedThisTick = old == 0 || (before < config.playerDamageThresholdHp
+				&& recentDamage >= config.playerDamageThresholdHp);
+		BattleMusicClient.debug("PvP hit at tick {}: {} HP (source={} melee#{} proj#{}) -> window {} HP",
+				pendingHit.tick, amount, pendingHit.source, lastMeleeAttackerId, lastProjectileAttackerId, recentDamage);
+	}
+
+	private boolean nearbyAttack(LocalPlayer self, long now) {
 		final boolean meleeRecent = (now - lastMeleeThreatTick) <= LATENCY_TICKS;
 		final boolean projRecent = (now - lastProjectileThreatTick) <= LATENCY_TICKS;
 
@@ -242,13 +294,9 @@ public class PlayerDamageTracker {
 		return self.fallDistance > FALL_ENV_BLOCKS || self.isOnFire() || self.isInLava();
 	}
 
-	private void addDamage(long tick, double amount) {
-		window.addLast(new DmgEvent(tick, amount));
-		recentDamage += amount;
-	}
-
 	public void clear() {
 		window.clear();
+		pendingHit = null;
 		recentDamage = 0.0;
 		triggered = false;
 		receivedThisTick = false;
@@ -266,11 +314,15 @@ public class PlayerDamageTracker {
 
 	private static final class DmgEvent {
 		final long tick;
-		final double amount;
+		Source source = Source.UNKNOWN;
+		boolean hurt;
+		boolean attributed;
+		float health;
+		float absorption;
+		double amount;
 
-		DmgEvent(long tick, double amount) {
+		DmgEvent(long tick) {
 			this.tick = tick;
-			this.amount = amount;
 		}
 	}
 }

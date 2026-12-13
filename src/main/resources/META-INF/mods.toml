@@ -5,6 +5,7 @@ loaderVersion="${fml_range}"
 license="MIT"
 issueTrackerURL="https://github.com/Lemon553311-dev/battlemusic/issues"
 
+${mixin_declaration}
 [[mods]]
 modId="battlemusic"
 version="${version}"

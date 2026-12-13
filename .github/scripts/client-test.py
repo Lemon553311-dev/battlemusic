@@ -59,10 +59,60 @@ def client_matrix():
     return {"include": jobs}
 
 
+def installation_matrix():
+    """Each advertised patch boots the same binary as its build target."""
+    config = tomllib.loads((ROOT / "stonecutter.properties.toml").read_text())
+    pins = tomllib.loads((ROOT / "tests/installation-pins.toml").read_text())
+    jobs = []
+    for target in targets():
+        built, loader = target.rsplit("-", 1)
+        deps = config[target]["deps"]
+        for version in config[target]["mod"]["mc_releases"].split(","):
+            version = version.strip()
+            name = f"{version}-{loader}"
+            api = "none"
+            if loader == "fabric":
+                release = deps.get("fabric_loader", config["deps"]["fabric_loader"])
+                api = deps["fabric_api"] if version == built else pins[loader][version]
+            else:
+                release = deps[loader] if version == built else pins[loader][version]
+            jobs.append((name, target, release, api))
+        if target == "1.20.1-forge":
+            # The Forge jar is also distributed as the 1.20.1 NeoForge mod.
+            jobs.append(("1.20.1-neoforge", target, pins["neoforge"]["1.20.1"], "none"))
+    # Exercise the new HUD's minimum supported loader as well as the build pin.
+    minimum = config["26.4-neoforge"]["mod"]["loader_range"].split(",")[0][1:]
+    if minimum != config["26.4-neoforge"]["deps"]["neoforge"]:
+        jobs.append(("26.4-neoforge", "26.4-neoforge", minimum, "none"))
+    matrix = []
+    for name, target, release, api in jobs:
+        version = tuple(map(int, name.split("-")[0].split(".")))
+        java = 25 if version >= (26,) else 21 if version >= (1, 20, 5) else (
+            17 if version >= (1, 18) else 16 if version >= (1, 17) else 8)
+        matrix.append(dict(game=name, target=target, loader=release, api=api, java=java))
+    return {"include": matrix}
+
+
+def required_units():
+    """Discover the plain, zero-argument JUnit methods independently of Gradle reports."""
+    base = ROOT / "tests/src/test/java"
+    required = set()
+    for path in base.rglob("*.java"):
+        source = path.read_text()
+        names = re.findall(r"@Test\s+(?:public\s+)?void\s+(\w+)\s*\(\s*\)", source)
+        if len(set(names)) != len(re.findall(r"^\s*@Test\b", source, re.M)):
+            raise ValueError(f"Unrecognized or duplicate JUnit declarations in {path}")
+        suite = ".".join(path.relative_to(base).with_suffix("").parts)
+        required.update(f"{suite}.{name}()" for name in names)
+    if not required:
+        raise ValueError("No required JUnit methods found")
+    return required
+
+
 def compare_results(root, names):
     """Compare actual test identities across runners, including skipped and missing cases."""
     suites = {}
-    expected_units = set()
+    expected_units = required_units()
     for target in names:
         cases = {}
         for path in (root / f"unit-tests-{target}").rglob("TEST-*.xml"):
@@ -272,10 +322,12 @@ def launch(target, workspace):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--matrix"]:
         print(json.dumps(client_matrix(), separators=(",", ":")))
+    elif sys.argv[1:] == ["--installations"]:
+        print(json.dumps(installation_matrix(), separators=(",", ":")))
     elif len(sys.argv) == 3 and sys.argv[1] == "--summary":
         if not compare_results(Path(sys.argv[2]), targets()):
             sys.exit("Incomplete or inconsistent results across targets")
     elif len(sys.argv) == 2 and sys.argv[1] in targets():
         run_client(sys.argv[1])
     else:
-        sys.exit("Usage: client-test.py TARGET or --matrix or --summary REPORT_DIRECTORY")
+        sys.exit("Usage: client-test.py TARGET or --matrix, --installations or --summary REPORT_DIRECTORY")

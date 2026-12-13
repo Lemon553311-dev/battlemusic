@@ -61,6 +61,11 @@ public final class WarningCues {
 	private final MusicChannel sound;
 	private final Path soundPath;
 	private final TotemEdgeDetector edge = new TotemEdgeDetector();
+	private final WarningEvents events = new WarningEvents();
+	private boolean activated;
+	private boolean totemPending;
+	private boolean lowHpPending;
+	private long pausedAt;
 	private LocalPlayer sampledPlayer;
 	private ClientLevel sampledWorld;
 	private WarningImage active;
@@ -111,10 +116,52 @@ public final class WarningCues {
 		}
 		if (player == null) return;
 		if (sound.isFinished() && sound.getLoaded() != null) sound.hardStop();
+		sound.setOutputVolume(gain(client));
+		sound.setPaused(client.isPaused());
+		if (client.isPaused()) {
+			if (pausedAt == 0) pausedAt = System.nanoTime();
+			return;
+		}
+		if (pausedAt != 0) {
+			startedNanos += System.nanoTime() - pausedAt;
+			pausedAt = 0;
+		}
 		if (config.oneTotemWarning) {
-			if (edge.update(player.hurtTime, countTotems(player))) trigger(oneTotem);
+			totemPending = edge.update(activated, countTotems(player));
 		} else {
 			edge.reset();
+		}
+		activated = false;
+	}
+
+	public void onTotemActivation(LocalPlayer player) {
+		if (enabled() && config.oneTotemWarning && player == sampledPlayer) activated = true;
+	}
+
+	public void onHeavyFromLowHp() {
+		if (enabled() && config.lowHpWarning && sampledPlayer != null) lowHpPending = true;
+	}
+
+	// Run after combat detection so both triggers can be considered together.
+	public void finishClientTick(Minecraft client) {
+		if (sampledPlayer == null || pausedAt != 0) return;
+		WarningEvents.Cue cue = events.update(lowHpPending && config.lowHpWarning,
+				totemPending && config.oneTotemWarning);
+		lowHpPending = false;
+		totemPending = false;
+		if (cue == WarningEvents.Cue.NONE) return;
+		BattleMusicClient.debug("Warning cue triggered for {}", cue);
+		boolean merged = cue == WarningEvents.Cue.BOTH_AFTER_SOUND;
+		if (!merged) playSound(client);
+
+		long ticket = ++request;
+		if (!merged) active = null;
+		if (config.warningScalePercent == 0 || WarningFlash.duration(config) <= 0) return;
+		if (cue == WarningEvents.Cue.LOW_HP || !config.oneTotemWarning) {
+			show(client, ticket, lowHp, null);
+		} else {
+			boolean both = config.lowHpWarning && (merged || cue == WarningEvents.Cue.BOTH);
+			show(client, ticket, oneTotem, both ? lowHp : null);
 		}
 	}
 
@@ -123,7 +170,12 @@ public final class WarningCues {
 		active = null;
 		sampledPlayer = null;
 		sampledWorld = null;
+		activated = false;
+		lowHpPending = false;
+		totemPending = false;
+		pausedAt = 0;
 		edge.reset();
+		events.reset();
 		sound.hardStop();
 	}
 
@@ -131,29 +183,34 @@ public final class WarningCues {
 		return config.enabled && config.warningCuesEnabled;
 	}
 
-	public void onHeavyFromLowHp() {
-		if (config.lowHpWarning) trigger(lowHp);
+	private float gain(Minecraft client) {
+		return client.options.getSoundSourceVolume(SoundSource.MASTER) * config.warningVolumePercent / 100f;
 	}
 
-	private void trigger(WarningImage image) {
-		if (!enabled() || sampledPlayer == null) return;
-		Minecraft client = Minecraft.getInstance();
-		long ticket = ++request;
-		active = null;
-		BattleMusicClient.debug("Warning cue triggered for {}", image.id);
-		float gain = client.options.getSoundSourceVolume(SoundSource.MASTER) * config.warningVolumePercent / 100f;
-		if (gain > 0f && WarningFiles.supplied(soundPath)) {
-			// A replacement cue can arrive outside a battle, between playlist scans.
-			if (!MusicLibrary.isPlayable(soundPath)) BattleMusicClient.library().rescanIfChanged();
-			sound.setOutputVolume(gain);
-			if (sound.start(soundPath, false, 0, 0)) sound.fadeTo(1f, 0, false);
+	private void playSound(Minecraft client) {
+		if (gain(client) <= 0f || !WarningFiles.supplied(soundPath)) {
+			sound.hardStop();
+			return;
 		}
-		if (config.warningScalePercent > 0 && WarningFlash.duration(config) > 0) {
-			image.load(client, () -> request == ticket && enabled(), () -> {
+		// A replacement cue can arrive outside a battle, between playlist scans.
+		if (!MusicLibrary.isPlayable(soundPath)) BattleMusicClient.library().rescanIfChanged();
+		if (sound.start(soundPath, false, 0, 0)) sound.fadeTo(1f, 0, false);
+	}
+
+	private long flashTime() {
+		return pausedAt != 0 ? pausedAt : System.nanoTime();
+	}
+
+	private void show(Minecraft client, long ticket, WarningImage image, WarningImage fallback) {
+		if (image == active) return;
+		image.load(client, () -> request == ticket && enabled(), loaded -> {
+			if (loaded) {
 				active = image;
-				startedNanos = System.nanoTime();
-			});
-		}
+				startedNanos = flashTime();
+			} else if (fallback != null) {
+				show(client, ticket, fallback, null);
+			}
+		});
 	}
 
 	private int countTotems(LocalPlayer player) {
@@ -196,7 +253,7 @@ public final class WarningCues {
 	/*private void onHudRender(PoseStack matrices) {
 	*///?}
 		if (active == null) return;
-		double elapsed = (System.nanoTime() - startedNanos) / 1_000_000_000.0;
+		double elapsed = (flashTime() - startedNanos) / 1_000_000_000.0;
 		if (!enabled() || elapsed >= WarningFlash.duration(config)) {
 			active = null;
 			return;

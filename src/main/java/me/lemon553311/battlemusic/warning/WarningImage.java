@@ -5,7 +5,11 @@ import me.lemon553311.battlemusic.BattleMusicClient;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 import net.minecraft.client.Minecraft;
 //? if >=26.4 {
-/*import net.minecraft.client.renderer.texture.Base64TextureProvider2d;
+/*import net.minecraft.client.renderer.texture.MipmapStrategy;
+import net.minecraft.client.renderer.texture.TextureContents;
+import net.minecraft.client.renderer.texture.TextureProvider2d;
+import net.minecraft.client.resources.metadata.texture.TextureMetadataSection;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.resources.Identifier;
 *///?} elif >=26.1 {
 /*import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -22,6 +26,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /** One stable texture ID per file. Minecraft owns and replaces the registered textures. */
 final class WarningImage {
@@ -40,10 +45,13 @@ final class WarningImage {
 		this.id = WarningCues.mkId("warnings/" + path.getFileName());
 	}
 
-	void load(Minecraft client, BooleanSupplier current, Runnable ready) {
-		if (!WarningFiles.supplied(path)) return;
+	void load(Minecraft client, BooleanSupplier current, Consumer<Boolean> result) {
+		if (!WarningFiles.supplied(path)) {
+			result.accept(false);
+			return;
+		}
 		if (MusicLibrary.isSameFileVersion(path, version)) {
-			ready.run();
+			result.accept(true);
 			return;
 		}
 
@@ -54,9 +62,6 @@ final class WarningImage {
 				BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
 				byte[] png = WarningFiles.readPng(path);
 				NativeImage image = NativeImage.read(new ByteArrayInputStream(png));
-				//? if >=26.4 {
-				/*String encoded = java.util.Base64.getEncoder().encodeToString(png);
-				*///?}
 				client.execute(() -> {
 					boolean transferred = false;
 					try {
@@ -64,8 +69,11 @@ final class WarningImage {
 						int w = image.getWidth();
 						int h = image.getHeight();
 						//? if >=26.4 {
-						/*// The provider retains the PNG for resource reloads.
-						client.getTextureManager().registerProvider(id, new Base64TextureProvider2d(encoded));
+						/*// Consume the decoded image now. Reloads can use the retained PNG.
+						ImportedTexture texture = new ImportedTexture(png, image);
+						client.getTextureManager().registerProvider(id, texture);
+						client.getTextureManager().getTexture(id);
+						transferred = true;
 						*///?} elif >=1.21.5 {
 						client.getTextureManager().register(id, new DynamicTexture(path::toString, image));
 						transferred = true;
@@ -76,16 +84,39 @@ final class WarningImage {
 						version = attributes;
 						width = w;
 						height = h;
-						ready.run();
+						result.accept(true);
 					} catch (RuntimeException e) {
 						BattleMusicClient.LOGGER.warn("Could not register warning image {}", path, e);
+						result.accept(false);
 					} finally {
 						if (!transferred) image.close();
 					}
 				});
 			} catch (IOException | RuntimeException e) {
 				BattleMusicClient.LOGGER.warn("Could not load warning image {}", path, e);
+				client.execute(() -> {
+					if (current.getAsBoolean()) result.accept(false);
+				});
 			}
 		});
 	}
+
+	//? if >=26.4 {
+	/*private static final class ImportedTexture extends TextureProvider2d {
+		private final byte[] png;
+		private NativeImage initial;
+
+		ImportedTexture(byte[] png, NativeImage initial) {
+			this.png = png;
+			this.initial = initial;
+		}
+
+		@Override
+		public synchronized TextureContents prepareState(ResourceManager resources, Identifier id) throws IOException {
+			NativeImage pixels = initial != null ? initial : NativeImage.read(new ByteArrayInputStream(png));
+			initial = null;
+			return new TextureContents(pixels, new TextureMetadataSection(false, true, MipmapStrategy.AUTO, 0f));
+		}
+	}
+	*///?}
 }

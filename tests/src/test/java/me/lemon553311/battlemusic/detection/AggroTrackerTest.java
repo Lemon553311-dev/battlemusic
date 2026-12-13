@@ -69,17 +69,39 @@ class AggroTrackerTest {
 
 	@Test
 	void endermanAggroRequiresTheSyncedCreepyFlagWhenStationary() throws Exception {
+		Mob mob = addEnderman();
+		tracker.update(player, world, 1);
+		assertEquals(0, tracker.getAggroCount());
+		mob.getClass().getMethod("setCreepy", boolean.class).invoke(mob, true);
+		tracker.update(player, world, 2);
+		assertEquals(1, tracker.getAggroCount());
+	}
+
+	@Test
+	void calmEndermanWalkingTowardPlayerStaysQuietInBothModes() throws Exception {
+		Mob mob = addEnderman();
+		TestMobs.facePlayer(mob, player);
+		tracker.update(player, world, 1);
+		mob.setPos(9.0D, 0.0D, 0.0D);
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount());
+		config.requireActiveEngagement = false;
+		mob.setPos(8.0D, 0.0D, 0.0D);
+		tracker.update(player, world, 3);
+		assertEquals(0, tracker.getAggroCount());
+		mob.getClass().getMethod("setCreepy", boolean.class).invoke(mob, true);
+		tracker.update(player, world, 4);
+		assertEquals(1, tracker.getAggroCount());
+	}
+
+	private Mob addEnderman() throws Exception {
 		// Only one spelling can be present on case-insensitive filesystems.
 		String name = System.getProperty("battleMusic.enderman");
 		Mob mob = (Mob) Class.forName("net.minecraft.world.entity.monster." + name)
 				.getDeclaredConstructor().newInstance();
 		mob.setPos(10.0D, 0.0D, 0.0D);
 		world.addEntity(mob);
-		tracker.update(player, world, 1);
-		assertEquals(0, tracker.getAggroCount());
-		mob.getClass().getMethod("setCreepy", boolean.class).invoke(mob, true);
-		tracker.update(player, world, 2);
-		assertEquals(1, tracker.getAggroCount());
+		return mob;
 	}
 
 	@Test
@@ -100,6 +122,50 @@ class AggroTrackerTest {
 		mob.setPos(9.0D, 0.0D, 0.0D);
 		tracker.update(player, world, 2); // meaningfully closer -> engaged
 		assertEquals(1, tracker.getAggroCount());
+	}
+
+	@Test
+	void repeatedPacingCannotRefreshAggroAcrossActivityWindows() {
+		TestMobs.HostileMob mob = hostileAt(10.0D);
+		for (int tick = 0; tick < 1000; tick++) {
+			// Each 18-tick trip returns to exactly the initial closest point.
+			int step = tick % 18;
+			mob.setPos(10.0D + 0.1D * Math.min(step, 18 - step), 0.0D, 0.0D);
+			tracker.update(player, world, tick);
+			assertEquals(0, tracker.getAggroCount(), "pacing at tick " + tick);
+		}
+		for (int step = 1; step <= 4; step++) {
+			mob.setPos(10.0D - 0.1D * step, 0.0D, 0.0D);
+			tracker.update(player, world, 999 + step);
+		}
+		assertEquals(1, tracker.getAggroCount(), "small steps can still add up to a real approach");
+	}
+
+	@Test
+	void pursuitCanResumeFromFartherAwayAfterLeavingTheAnchor() {
+		TestMobs.HostileMob mob = hostileAt(10.0D);
+		tracker.update(player, world, 1);
+		mob.setPos(14.0D, 0.0D, 0.0D);
+		for (int tick = 2; tick <= 65; tick++) tracker.update(player, world, tick);
+		assertEquals(0, tracker.getAggroCount());
+		mob.setPos(13.5D, 0.0D, 0.0D);
+		tracker.update(player, world, 66);
+		assertEquals(1, tracker.getAggroCount());
+	}
+
+	@Test
+	void playerChasingARetreatingMobDoesNotCountAsMobApproach() {
+		TestMobs.HostileMob mob = hostileAt(10.0D);
+		mob.deltaMovement = new Vec3(0.1D, 0.0D, 0.0D);
+		for (int tick = 0; tick < 20; tick++) {
+			player.setPos(0.3D * tick, 0.0D, 0.0D);
+			mob.setPos(10.0D + 0.1D * tick, 0.0D, 0.0D);
+			tracker.update(player, world, tick);
+			assertEquals(0, tracker.getAggroCount(), "retreat at tick " + tick);
+		}
+		mob.setPos(11.0D, 0.0D, 0.0D);
+		tracker.update(player, world, 20);
+		assertEquals(1, tracker.getAggroCount(), "mob now approaching the stationary player");
 	}
 
 	@Test

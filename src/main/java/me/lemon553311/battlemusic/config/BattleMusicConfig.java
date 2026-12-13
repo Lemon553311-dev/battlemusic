@@ -8,6 +8,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Plain JSON config at config/battlemusic.json, GSON only (no hard Cloth
@@ -121,19 +123,27 @@ public class BattleMusicConfig {
 	}
 
 
+	// Only sessions started with an unreadable config need a recovery copy.
+	private transient boolean preserveOriginal;
+
+	boolean usingRecoveryDefaults() {
+		return preserveOriginal;
+	}
+
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static Path path() {
 		return Platform.configDir().resolve("battlemusic.json");
 	}
 
-	@SuppressWarnings("null")
 	public static BattleMusicConfig load() {
 		Path p = path();
 
 		try {
 			if (!Files.notExists(p)) {
-				String json = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
-				JsonObject values = GSON.fromJson(json, JsonObject.class);
+				JsonObject values;
+				try (Reader json = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+					values = GSON.fromJson(json, JsonObject.class);
+				}
 				BattleMusicConfig cfg = GSON.fromJson(values, BattleMusicConfig.class);
 
 				if (cfg != null) {
@@ -151,17 +161,18 @@ public class BattleMusicConfig {
 					return cfg;
 				}
 				BattleMusicClient.LOGGER.warn("Config at {} is empty; using defaults for this session", p);
-				return new BattleMusicConfig();
+			} else {
+				BattleMusicConfig cfg = new BattleMusicConfig();
+				cfg.save();
+				return cfg;
 			}
-
 		} catch (Exception e) {
 			BattleMusicClient.LOGGER.warn("Failed to read config at {}; using defaults for this session", p, e);
-			return new BattleMusicConfig();
 		}
 
-		BattleMusicConfig cfg = new BattleMusicConfig();
-		cfg.save();
-		return cfg;
+		BattleMusicConfig defaults = new BattleMusicConfig();
+		defaults.preserveOriginal = true;
+		return defaults;
 	}
 
 	private static boolean oldSwitch(JsonObject values, String name) {
@@ -172,20 +183,30 @@ public class BattleMusicConfig {
 		clamp();
 
 		try {
-			Files.createDirectories(path().getParent());
-			byte[] json = GSON.toJson(this).getBytes(StandardCharsets.UTF_8);
 			Path p = path();
-			// write-then-move so a crash/power cut can never leave a half-written
-			// battlemusic.json behind (which would reset all settings to defaults)
-			Path tmp = p.resolveSibling(p.getFileName().toString() + ".tmp");
-			Files.write(tmp, json);
-			try {
-				Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-			} catch (AtomicMoveNotSupportedException e) {
-				Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING);
+			Files.createDirectories(p.getParent());
+			byte[] json = GSON.toJson(this).getBytes(StandardCharsets.UTF_8);
+			if (preserveOriginal && !Files.notExists(p)) {
+				// Fail closed if recovery is impossible. Never replace a previous backup.
+				if (!Files.isRegularFile(p)) throw new IOException("Cannot back up config at " + p);
+				Path backup = p.resolveSibling(p.getFileName() + "." + UUID.randomUUID() + ".bak");
+				Files.copy(p, backup);
+				BattleMusicClient.LOGGER.warn("Saved the unreadable configuration to {}", backup);
 			}
 
-		} catch (IOException e) {
+			Path tmp = Files.createTempFile(p.getParent(), p.getFileName().toString(), ".tmp");
+			try {
+				Files.write(tmp, json);
+				try {
+					Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+				} catch (AtomicMoveNotSupportedException e) {
+					Files.move(tmp, p, StandardCopyOption.REPLACE_EXISTING);
+				}
+				preserveOriginal = false;
+			} finally {
+				Files.deleteIfExists(tmp);
+			}
+		} catch (IOException | SecurityException e) {
 			BattleMusicClient.LOGGER.warn("Failed to save config", e);
 		}
 	}

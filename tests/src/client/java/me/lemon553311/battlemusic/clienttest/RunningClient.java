@@ -247,6 +247,27 @@ final class RunningClient {
 	}
 
 	void saveToggle(String label, boolean oldValue, boolean newValue) throws Exception {
+		Object settings = onClient(() -> editToggle(label, oldValue, newValue));
+		// Cloth computes the button label and enabled state during rendering. Let it
+		// render on the game thread before trying to save the edited setting.
+		await("an enabled Save and Done button after editing " + label, 10, () -> {
+			if (screen() != settings) return false;
+			Class<?> buttonType = type("net.minecraft.client.gui.components.Button");
+			Method translate = type("net.minecraft.client.resources.language.I18n")
+					.getMethod("get", String.class, Object[].class);
+			Object saveLabel = invoke(translate, null, "text.cloth-config.save_and_done", new Object[0]);
+			for (Object child : (List<?>) call(settings, "children")) {
+				if (!buttonType.isInstance(child) || !(Boolean) read(child, "active")
+						|| !(Boolean) read(child, "visible")) continue;
+				if (!saveLabel.equals(call(call(child, "getMessage"), "getString"))) continue;
+				press(child);
+				return true;
+			}
+			return false;
+		});
+	}
+
+	private Object editToggle(String label, boolean oldValue, boolean newValue) throws Exception {
 		Class<?> factory = type("me.lemon553311.battlemusic.config.ClothConfigScreen");
 		Object screen = invoke(factory.getMethod("build", screenClass), null, (Object) null);
 		setScreen(screen);
@@ -261,8 +282,7 @@ final class RunningClient {
 				Object button = read(entry, "buttonWidget");
 				press(button);
 				require(Boolean.valueOf(newValue).equals(call(entry, "getValue")), "The " + label + " widget did not change");
-				call(screen, "saveAll", new Class<?>[] {boolean.class}, true);
-				return;
+				return screen;
 			}
 		}
 		throw new AssertionError("The settings screen has no " + label + " entry");
@@ -315,9 +335,8 @@ final class RunningClient {
 		invoke(press, button);
 	}
 
-	boolean savedSetting(String field) throws Exception {
-		Object reloaded = invoke(config().getClass().getMethod("load"), null);
-		return (Boolean) read(reloaded, field);
+	Object savedConfig() throws Exception {
+		return invoke(config().getClass().getMethod("load"), null);
 	}
 
 	private Class<?> type(String name) throws ClassNotFoundException {

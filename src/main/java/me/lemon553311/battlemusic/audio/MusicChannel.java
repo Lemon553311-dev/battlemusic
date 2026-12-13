@@ -11,9 +11,12 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.DataLine;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -32,6 +35,9 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class MusicChannel {
 	private static final int SAMPLES_PER_CHUNK = 4096; // per channel
+	// STB retains the entire compressed file for the lifetime of a voice.
+	static final int MAX_OGG_BYTES = 128 * 1024 * 1024;
+	private static final int MAX_STALLED_WRITES = 25;
 	private static final Executor TRACK_INSPECTION = Executors.newSingleThreadExecutor(task -> {
 		Thread thread = new Thread(task, "battlemusic-track-inspection");
 		thread.setDaemon(true);
@@ -127,7 +133,8 @@ public class MusicChannel {
 			ByteBuffer encoded = null;
 			long decoder = NULL;
 			try (MemoryStack stack = MemoryStack.stackPush()) {
-				encoded = copyToNative(Files.readAllBytes(path));
+				encoded = readEncoded(path, Files.readAttributes(path, BasicFileAttributes.class));
+				if (encoded == null) return null;
 				decoder = stb_vorbis_open_memory(encoded, stack.mallocInt(1), null);
 				if (decoder != NULL) {
 					TrackFormat format = readTrackFormat(decoder);
@@ -143,11 +150,34 @@ public class MusicChannel {
 		}, TRACK_INSPECTION);
 	}
 
-	private static ByteBuffer copyToNative(byte[] fileBytes) {
-		ByteBuffer encoded = MemoryUtil.memAlloc(fileBytes.length);
-		encoded.put(fileBytes);
-		encoded.flip();
-		return encoded;
+	// Read directly into one fixed native buffer. A replacement or growing file
+	// cannot expand that allocation, even if it changes after the size check.
+	private static ByteBuffer readEncoded(Path path, BasicFileAttributes version) throws IOException {
+		long length = version.size();
+		if (!version.isRegularFile() || length <= 0 || length > MAX_OGG_BYTES) {
+			if (MusicLibrary.markUnplayable(path, version)) {
+				BattleMusicClient.LOGGER.warn("Skipping {} ({} bytes). Expected a nonempty Ogg file up to {} MiB.",
+						path, length, MAX_OGG_BYTES / (1024 * 1024));
+			}
+			return null;
+		}
+		ByteBuffer encoded;
+		try {
+			encoded = MemoryUtil.memAlloc((int) length);
+		} catch (OutOfMemoryError unavailable) {
+			throw new IOException("Could not allocate " + length + " bytes for " + path, unavailable);
+		}
+		try (FileChannel input = FileChannel.open(path)) {
+			while (encoded.hasRemaining()) {
+				if (input.read(encoded) <= 0) throw new IOException("Incomplete read of " + path);
+			}
+			if (input.size() != length) throw new IOException("File size changed while reading " + path);
+			encoded.flip();
+			return encoded;
+		} catch (IOException | RuntimeException | Error failure) {
+			MemoryUtil.memFree(encoded);
+			throw failure;
+		}
 	}
 
 	private static TrackFormat readTrackFormat(long decoder) {
@@ -376,6 +406,30 @@ public class MusicChannel {
 		return pcm.hasRemaining() ? stb_vorbis_get_samples_short_interleaved(decoder, channels, pcm) : 0;
 	}
 
+	private void writeChunk(Playback current, SourceDataLine line, byte[] bytes, int length)
+			throws InterruptedException, LineUnavailableException {
+		int written = 0;
+		int stalled = 0;
+		while (written < length && awaitPlayback(current, true) && !current.heavyRequested) {
+			int generation = pauseGeneration;
+			int n = line.write(bytes, written, length - written);
+			if (n > 0) {
+				written += n;
+				stalled = 0;
+			} else if (playback != current || current.heavyRequested) {
+				return;
+			} else if (paused || generation != pauseGeneration) {
+				// Pausing can release a blocked write without consuming any samples.
+				stalled = 0;
+			} else if (!line.isOpen() || ++stalled >= MAX_STALLED_WRITES) {
+				// Let the state machine retry the device. The track is still valid.
+				throw new LineUnavailableException("Audio output stopped accepting samples");
+			} else {
+				Thread.sleep(10L);
+			}
+		}
+	}
+
 	private void streamLoop(Playback current, long startFrame, double startSeconds) {
 		Path path = current.path;
 		long decoder = NULL;
@@ -386,13 +440,12 @@ public class MusicChannel {
 		try (MemoryStack stack = MemoryStack.stackPush()) {
 			// stb's filename API cannot open all Unicode paths on Windows.
 			BasicFileAttributes fileVersion = Files.readAttributes(path, BasicFileAttributes.class);
-			byte[] fileBytes = Files.readAllBytes(path);
-			if (!awaitPlayback(current, false)) return;
-			encoded = copyToNative(fileBytes);
+			encoded = readEncoded(path, fileVersion);
+			if (encoded == null || !awaitPlayback(current, false)) return;
 			IntBuffer error = stack.mallocInt(1);
 			decoder = stb_vorbis_open_memory(encoded, error, null);
 			if (decoder == NULL) {
-				warnUnplayable(path, fileBytes, fileVersion);
+				warnUnplayable(path, encoded, fileVersion);
 				return;
 			}
 
@@ -423,7 +476,7 @@ public class MusicChannel {
 			if (cursor > 0L && !seek(decoder, cursor)) {
 				cursor = current.sectionStart;
 				if (!seek(decoder, cursor)) {
-					warnUnplayable(path, fileBytes, fileVersion);
+					warnUnplayable(path, encoded, fileVersion);
 					return;
 				}
 			}
@@ -432,7 +485,7 @@ public class MusicChannel {
 			int frames = decode(decoder, channels, pcm,
 					current.seekSeconds == null ? SAMPLES_PER_CHUNK : current.sectionEnd - cursor);
 			if (frames <= 0) {
-				warnUnplayable(path, fileBytes, fileVersion);
+				warnUnplayable(path, encoded, fileVersion);
 				return;
 			}
 
@@ -450,12 +503,12 @@ public class MusicChannel {
 				if (current.heavyRequested) {
 					cursor = current.splitFrame;
 					if (!seek(decoder, cursor)) {
-						warnUnplayable(path, fileBytes, fileVersion);
+						warnUnplayable(path, encoded, fileVersion);
 						return;
 					}
 					frames = decode(decoder, channels, pcm, current.length - cursor);
 					if (frames <= 0) {
-						warnUnplayable(path, fileBytes, fileVersion);
+						warnUnplayable(path, encoded, fileVersion);
 						return;
 					}
 					if (!applyHeavyJump(current, line)) return;
@@ -469,10 +522,7 @@ public class MusicChannel {
 					bytes[i * 2] = (byte) sample;
 					bytes[i * 2 + 1] = (byte) (sample >> 8);
 				}
-				int written = 0;
-				while (written < count * 2 && awaitPlayback(current, true) && !current.heavyRequested) {
-					written += line.write(bytes, written, count * 2 - written);
-				}
+				writeChunk(current, line, bytes, count * 2);
 				if (!awaitPlayback(current, true)) return;
 				if (current.heavyRequested) continue;
 
@@ -481,7 +531,7 @@ public class MusicChannel {
 						current.seekSeconds == null ? SAMPLES_PER_CHUNK : current.sectionEnd - cursor);
 				if (frames > 0) continue;
 				if (current.seekSeconds != null && cursor < current.sectionEnd) {
-					warnUnplayable(path, fileBytes, fileVersion);
+					warnUnplayable(path, encoded, fileVersion);
 					return;
 				}
 				if (!current.loop) {
@@ -503,7 +553,7 @@ public class MusicChannel {
 				cursor = current.sectionStart;
 				frames = seek(decoder, cursor) ? decode(decoder, channels, pcm, current.sectionEnd - cursor) : 0;
 				if (frames <= 0) {
-					warnUnplayable(path, fileBytes, fileVersion);
+					warnUnplayable(path, encoded, fileVersion);
 					return;
 				}
 			}
@@ -533,9 +583,11 @@ public class MusicChannel {
 	// decode-failure diagnostics. most common real-world cause: an "ogg" that is
 	// actually Ogg OPUS (youtube rippers produce these). reported once per file
 	// per session; the blacklist keeps the picker off the file afterwards.
-	private void warnUnplayable(Path path, byte[] fileBytes, BasicFileAttributes fileVersion) {
+	private void warnUnplayable(Path path, ByteBuffer encoded, BasicFileAttributes fileVersion) {
 		if (!MusicLibrary.markUnplayable(path, fileVersion)) return; // already reported this session
-		if (looksLikeOpus(fileBytes)) {
+		byte[] header = new byte[Math.min(encoded.remaining(), 512)];
+		encoded.duplicate().get(header);
+		if (new String(header, StandardCharsets.ISO_8859_1).contains("OpusHead")) {
 			BattleMusicClient.LOGGER.warn(
 					"[{}] '{}' is an Ogg OPUS file, not Ogg VORBIS, so it cannot be played. "
 							+ "Re-encode it, e.g.: ffmpeg -i \"{}\" -c:a libvorbis \"{}\" . "
@@ -548,17 +600,5 @@ public class MusicChannel {
 							+ "Skipping this file until the file or music folder changes.",
 					name, path.getFileName());
 		}
-	}
-
-	private static boolean looksLikeOpus(byte[] bytes) {
-		// OpusHead magic in the first Ogg page
-		int limit = Math.min(bytes.length, 512) - 8;
-		for (int i = 0; i <= limit; i++) {
-			if (bytes[i] == 'O' && bytes[i + 1] == 'p' && bytes[i + 2] == 'u' && bytes[i + 3] == 's'
-					&& bytes[i + 4] == 'H' && bytes[i + 5] == 'e' && bytes[i + 6] == 'a' && bytes[i + 7] == 'd') {
-				return true;
-			}
-		}
-		return false;
 	}
 }

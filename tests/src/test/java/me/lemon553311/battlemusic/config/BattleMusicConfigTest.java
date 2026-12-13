@@ -10,7 +10,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -202,7 +204,9 @@ class BattleMusicConfigTest {
 		new BattleMusicConfig().save();
 		Path dir = temp.resolve("config");
 		assertTrue(Files.exists(dir.resolve("battlemusic.json")));
-		assertFalse(Files.exists(dir.resolve("battlemusic.json.tmp")));
+		try (Stream<Path> files = Files.list(dir)) {
+			assertEquals(1, files.count());
+		}
 	}
 
 	@Test
@@ -224,5 +228,37 @@ class BattleMusicConfigTest {
 		assertNotNull(loaded);
 		assertEquals(25.0D, loaded.detectionRadius);
 		assertEquals(original, new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void firstSaveAfterRecoveryBacksUpOriginalBytesExactlyOnce() throws Exception {
+		Path dir = Files.createDirectories(temp.resolve("config"));
+		Path file = dir.resolve("battlemusic.json");
+		byte[] original = "{\"aggroMobCount\":12,\"songSettings\":{".getBytes(StandardCharsets.UTF_8);
+		Files.write(file, original);
+		Path previous = Files.writeString(dir.resolve("battlemusic.json.older.bak"), "older");
+		BattleMusicConfig recovered = BattleMusicConfig.load();
+		assertTrue(recovered.usingRecoveryDefaults());
+		recovered.debug = true;
+		recovered.save();
+		assertTrue(BattleMusicConfig.load().debug);
+		assertFalse(recovered.usingRecoveryDefaults());
+		recovered.save();
+		assertEquals("older", Files.readString(previous));
+		try (Stream<Path> files = Files.list(dir)) {
+			Path[] backups = files.filter(p -> !p.equals(previous) && p.toString().endsWith(".bak"))
+					.toArray(Path[]::new);
+			assertEquals(1, backups.length);
+			assertArrayEquals(original, Files.readAllBytes(backups[0]));
+		}
+	}
+
+	@Test
+	void cannotOverwriteWhenRecoveryCopyIsImpossible() throws Exception {
+		Path unreadable = Files.createDirectories(temp.resolve("config/battlemusic.json"));
+		BattleMusicConfig recovered = BattleMusicConfig.load();
+		recovered.save();
+		assertTrue(Files.isDirectory(unreadable));
+		assertTrue(recovered.usingRecoveryDefaults());
 	}
 }

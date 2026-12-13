@@ -5,6 +5,9 @@ loaderVersion="[1,)"
 license="MIT"
 issueTrackerURL="https://github.com/Lemon553311-dev/battlemusic/issues"
 
+[[mixins]]
+config="battlemusic.mixins.json"
+
 [[mods]]
 modId="battlemusic"
 version="${version}"

@@ -7,14 +7,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.SourceDataLine;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -88,6 +93,100 @@ class MusicChannelPlaybackTest {
 	}
 
 	@Test
+	void stalledDeviceClosesWithoutRejectingTheSongAndAllowsRetry() throws Exception {
+		Path song = fixture("mono.ogg");
+		RecordingAudioLine line = new RecordingAudioLine(false);
+		AtomicInteger writes = new AtomicInteger();
+		channel = new MusicChannel(engine, "test", info -> withWriter(line, (bytes, offset, length) -> {
+			writes.incrementAndGet();
+			return 0;
+		}));
+		assertTrue(channel.start(song, false, 0, 0));
+		channel.fadeTo(1f, 0, false);
+		awaitFinished();
+		assertTrue(writes.get() > 0 && writes.get() < 100, "unexpected retry count: " + writes);
+		assertTrue(line.awaitClosed());
+		assertFalse(line.wasDrained());
+		assertFalse(channel.completedNaturally());
+		assertFalse(channel.isAudible());
+		assertTrue(MusicLibrary.isPlayable(song));
+		channel = new MusicChannel(engine, "test", info -> new RecordingAudioLine(false));
+		assertTrue(channel.start(song, false, 0, 0));
+		channel.fadeTo(1f, 0, false);
+		awaitFinished();
+		assertTrue(channel.completedNaturally());
+	}
+
+	@Test
+	void transientZeroAndPartialWritesPreserveAllFrames() throws Exception {
+		RecordingAudioLine line = new RecordingAudioLine(false);
+		AtomicInteger calls = new AtomicInteger();
+		channel = new MusicChannel(engine, "test", info -> withWriter(line, (bytes, offset, length) -> {
+			int attempt = calls.incrementAndGet();
+			if (attempt == 1 || attempt == 3) return 0;
+			return line.write(bytes, offset, attempt == 2 ? length / 2 : length);
+		}));
+		assertTrue(channel.start(fixture("mono.ogg"), false, 0, 0));
+		channel.fadeTo(1f, 0, false);
+		awaitFinished();
+		assertTrue(channel.completedNaturally());
+		assertEquals(SAMPLE_RATE * 2, line.bytesWritten());
+	}
+
+	@Test
+	void pausedZeroWriteCanJumpToHeavyBeforeResuming() throws Exception {
+		RecordingAudioLine line = new RecordingAudioLine(true);
+		CountDownLatch paused = new CountDownLatch(1);
+		channel = new MusicChannel(engine, "test", info -> withWriter(line, (bytes, offset, length) -> {
+			if (paused.getCount() > 0) {
+				channel.setPaused(true);
+				paused.countDown();
+				return 0;
+			}
+			return line.write(bytes, offset, length);
+		}));
+		assertTrue(channel.startSeek(fixture("split.ogg"), 0.5, false, -1));
+		channel.fadeTo(1f, 0, false);
+		assertTrue(paused.await(5, TimeUnit.SECONDS));
+		assertFalse(channel.isAudible());
+		assertTrue(channel.jumpToHeavy());
+		channel.setPaused(false);
+		assertTrue(line.awaitSignal());
+		assertEquals(880.0, line.lastFrequency(), 30.0);
+		assertEquals(1, line.flushCount());
+		channel.hardStop();
+		assertTrue(line.awaitClosed());
+	}
+
+	@Test
+	void oversizedOggIsRejectedForInspectionAndPlaybackUntilReplaced() throws Exception {
+		Path song = temp.resolve("theme.ogg");
+		try (RandomAccessFile sparse = new RandomAccessFile(song.toFile(), "rw")) {
+			sparse.setLength(MusicChannel.MAX_OGG_BYTES + 1L);
+		}
+		assertNull(MusicChannel.inspectTrack(song).get(5, TimeUnit.SECONDS));
+		assertFalse(MusicLibrary.isPlayable(song));
+
+		MusicLibrary library = new MusicLibrary(temp);
+		library.rescan(); // independently exercise playback without the inspection rejection
+		RecordingAudioLine line = new RecordingAudioLine(false);
+		channel = new MusicChannel(engine, "test", info -> line);
+		assertTrue(channel.start(song, false, 0, 0));
+		awaitFinished();
+		assertFalse(MusicLibrary.isPlayable(song));
+		assertNull(line.getFormat());
+		assertFalse(channel.start(song, false, 0, 0));
+
+		Files.copy(fixture("mono.ogg"), song, StandardCopyOption.REPLACE_EXISTING);
+		assertTrue(library.rescanIfChanged());
+		assertNotNull(MusicChannel.inspectTrack(song).get(5, TimeUnit.SECONDS));
+		assertTrue(channel.start(song, false, 0, 0));
+		channel.fadeTo(1f, 0, false);
+		awaitFinished();
+		assertTrue(line.hasSignal());
+	}
+
+	@Test
 	void invalidVorbisIsBlacklistedBeforeAnyLineIsOpened() throws Exception {
 		Path corrupt = Files.writeString(temp.resolve("corrupt.ogg"), "not a Vorbis file");
 		CountDownLatch lineRequested = new CountDownLatch(1);
@@ -130,13 +229,33 @@ class MusicChannelPlaybackTest {
 		assertTrue(channel.isFinished(), "playback failed to terminate");
 	}
 
-	private RecordingAudioLine play(String fixture, boolean loop, long frame, double seconds,
-			boolean holdOnSignal) throws Exception {
+	@FunctionalInterface
+	private interface Writer {
+		int write(byte[] bytes, int offset, int length);
+	}
+
+	private static SourceDataLine withWriter(RecordingAudioLine line, Writer writer) {
+		return (SourceDataLine) Proxy.newProxyInstance(MusicChannelPlaybackTest.class.getClassLoader(),
+				new Class<?>[] {SourceDataLine.class}, (proxy, method, args) -> {
+					if (method.getName().equals("write")) {
+						return writer.write((byte[]) args[0], (int) args[1], (int) args[2]);
+					}
+					return method.invoke(line, args);
+				});
+	}
+
+	private Path fixture(String fixture) throws Exception {
 		Path track = temp.resolve(fixture);
 		try (InputStream source = getClass().getResourceAsStream("/audio-fixtures/" + fixture)) {
 			assertNotNull(source, "missing audio fixture: " + fixture);
 			Files.copy(source, track);
 		}
+		return track;
+	}
+
+	private RecordingAudioLine play(String fixture, boolean loop, long frame, double seconds,
+			boolean holdOnSignal) throws Exception {
+		Path track = fixture(fixture);
 		RecordingAudioLine line = new RecordingAudioLine(holdOnSignal);
 		channel = new MusicChannel(engine, "test", info -> line);
 		assertTrue(channel.start(track, loop, frame, seconds));

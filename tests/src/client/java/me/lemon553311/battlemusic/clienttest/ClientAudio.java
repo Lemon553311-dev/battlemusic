@@ -21,7 +21,8 @@ final class ClientAudio {
 			replace(RunningClient.field(channel, "lineFactory"), channel, this::newLine);
 		}
 		replace(RunningClient.field(warningSound, "lineFactory"), warningSound, () -> {
-			RecordingAudioLine line = new RecordingAudioLine(false);
+			// Hold the first audible block so the suite can mute an in-flight cue.
+			RecordingAudioLine line = new RecordingAudioLine(cues.isEmpty());
 			cues.add(line);
 			return line;
 		});

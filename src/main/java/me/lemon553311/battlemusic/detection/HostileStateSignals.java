@@ -19,6 +19,14 @@ import net.minecraft.world.entity.monster.warden.Warden;
 public final class HostileStateSignals {
 	private HostileStateSignals() {}
 
+	static boolean isEnderman(Mob mob) {
+		//? if >=26.3 {
+		/*return mob instanceof Enderman;
+		*///?} else {
+		return mob instanceof EnderMan;
+		//?}
+	}
+
 	public static boolean isObviouslyAggressive(Mob mob) {
 		// creeper actively fusing
 		if (mob instanceof Creeper) {
@@ -27,15 +35,9 @@ public final class HostileStateSignals {
 		}
 		// enderman screaming = provoked
 		//? if >=26.3 {
-		/*if (mob instanceof Enderman) {
-			Enderman enderMan = (Enderman) mob;
-			if (enderMan.isCreepy()) return true;
-		}
+		/*if (isEnderman(mob)) return ((Enderman) mob).isCreepy();
 		*///?} else {
-		if (mob instanceof EnderMan) {
-			EnderMan enderMan = (EnderMan) mob;
-			if (enderMan.isCreepy()) return true;
-		}
+		if (isEnderman(mob)) return ((EnderMan) mob).isCreepy();
 		//?}
 		//? if >=1.19 {
 		if (mob instanceof Warden) {

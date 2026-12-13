@@ -9,6 +9,7 @@ Client-side Minecraft mod ("Battle Music", package `me.lemon553311.battlemusic`)
 - Run GitHub Actions for every target on every change. Every version and loader gets its own build, JUnit run against that target's preprocessed sources, and the same Minecraft scenarios. Inspect the results for the tested commit, fix failures and report any unverified targets. See `tests/README.md`.
 - The active project controls the source checkout. It gives that version no testing priority. A local build, a single-target run or a game-free test pass is only a development check.
 - Keep gameplay tests in `tests/src/client`. Drive real client behavior, assert the result and record useful evidence on success and failure. Adapt API differences in the bindings. Keep the scenario list identical across targets.
+- Every advertised patch also launches the collected jar with required dependencies. Keep `tests/installation-pins.toml` in sync and inspect `python3 .github/scripts/client-test.py --installations`.
 - Use `python3 .github/scripts/client-test.py --matrix` to enumerate the jobs. To reproduce a failure locally, set `TARGET` to its exact `<mc>-<loader>` value.
 
 ```sh

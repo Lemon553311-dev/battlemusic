@@ -3,13 +3,14 @@ package me.lemon553311.battlemusic.config;
 import me.lemon553311.battlemusic.BattleMusicClient;
 import me.lemon553311.battlemusic.warning.WarningFiles;
 import me.shedaniel.clothconfig2.api.ConfigBuilder;
-
 import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
+import me.shedaniel.clothconfig2.impl.builders.IntSliderBuilder;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 //? if >=1.19 {
 import net.minecraft.network.chat.Component;
@@ -24,9 +25,8 @@ import net.minecraft.ChatFormatting;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -74,6 +74,11 @@ public final class ClothConfigScreen {
 
 		// General
 		ConfigCategory general = builder.getOrCreateCategory(txt("General"));
+		if (c.usingRecoveryDefaults()) {
+			general.addEntry(eb.startTextDescription(txt("Could not read battlemusic.json. Defaults are in use. "
+					+ "Saving creates a .bak copy of the original in your config folder before replacing it.")
+					.withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
+		}
 		general.addEntry(eb.startBooleanToggle(txt("Enabled"), c.enabled)
 				.setDefaultValue(true)
 				.setTooltip(txt("Master on/off switch for the whole mod."))
@@ -91,23 +96,17 @@ public final class ClothConfigScreen {
 
 		// Detection
 		ConfigCategory detection = builder.getOrCreateCategory(txt("Detection"));
-		detection.addEntry(eb.startIntSlider(txt("Detection radius (blocks)"),
-						(int) Math.round(c.detectionRadius), 1, 128)
-				.setDefaultValue(25)
+		detection.addEntry(roundedSlider(eb, "Detection radius (blocks)", c.detectionRadius, 1, 128,
+				v -> c.detectionRadius = v).setDefaultValue(25)
 				.setTooltip(txt("How far around you mobs are checked for aggro."))
-				.setSaveConsumer(v -> c.detectionRadius = v)
 				.build());
-		detection.addEntry(eb.startIntSlider(txt("Aggroed mobs to start battle"),
-						c.aggroMobCount, 1, 50)
-				.setDefaultValue(5)
+		detection.addEntry(roundedSlider(eb, "Aggroed mobs to start battle", c.aggroMobCount, 1, 50,
+				v -> c.aggroMobCount = v).setDefaultValue(5)
 				.setTooltip(txt("How many mobs must be aggroed on you (within the radius) to start battle music."))
-				.setSaveConsumer(v -> c.aggroMobCount = v)
 				.build());
-		detection.addEntry(eb.startIntSlider(txt("Head-aim tolerance (degrees)"),
-						(int) Math.round(c.headAimToleranceDegrees), 1, 180)
-				.setDefaultValue(60)
+		detection.addEntry(roundedSlider(eb, "Head-aim tolerance (degrees)", c.headAimToleranceDegrees, 1, 180,
+				v -> c.headAimToleranceDegrees = v).setDefaultValue(60)
 				.setTooltip(txt("How directly a mob must face you to count as aiming at you. Lower = stricter."))
-				.setSaveConsumer(v -> c.headAimToleranceDegrees = v)
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Require line of sight"), c.requireLineOfSight)
 				.setDefaultValue(true)
@@ -148,18 +147,14 @@ public final class ClothConfigScreen {
 
 		// Heavy battle
 		ConfigCategory heavy = builder.getOrCreateCategory(txt("Heavy Battle"));
-		heavy.addEntry(eb.startIntSlider(txt("Heavy HP threshold"),
-						(int) Math.round(c.heavyHealthThreshold), 0, 40)
-				.setDefaultValue(6)
+		heavy.addEntry(roundedSlider(eb, "Heavy HP threshold", c.heavyHealthThreshold, 0, 40,
+				v -> c.heavyHealthThreshold = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
 				.setTooltip(txt("At or below this health, the music switches to heavy battle. 2 HP = 1 heart, so 6 HP = 3 hearts."))
-				.setSaveConsumer(v -> c.heavyHealthThreshold = v)
 				.build());
-		heavy.addEntry(eb.startIntSlider(txt("Aggroed mobs to force heavy"),
-						c.heavyAggroMobCount, 1, 50)
-				.setDefaultValue(15)
+		heavy.addEntry(roundedSlider(eb, "Aggroed mobs to force heavy", c.heavyAggroMobCount, 1, 50,
+				v -> c.heavyAggroMobCount = v).setDefaultValue(15)
 				.setTooltip(txt("When this many mobs (or more) are aggroed on you, the fight is heavy no matter your health, a big swarm is always intense. Set above 'Aggroed mobs to start battle' to require a real horde."))
-				.setSaveConsumer(v -> c.heavyAggroMobCount = v)
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("Regular -> Heavy crossfade (seconds)"), c.heavyCrossfadeSeconds)
 				.setDefaultValue(2.0).setMin(0.0).setMax(30.0)
@@ -175,12 +170,10 @@ public final class ClothConfigScreen {
 				.setTooltip(txt("When on, taking a burst of damage from ANOTHER PLAYER forces heavy battle (and can start one), even with no mobs around. Great for PvP."))
 				.setSaveConsumer(v -> c.playerDamageTriggerEnabled = v)
 				.build());
-		playerCombat.addEntry(eb.startIntSlider(txt("PvP damage to trigger heavy"),
-						(int) Math.round(c.playerDamageThresholdHp), 1, 40)
-				.setDefaultValue(6)
+		playerCombat.addEntry(roundedSlider(eb, "PvP damage to trigger heavy", c.playerDamageThresholdHp, 1, 40,
+				v -> c.playerDamageThresholdHp = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
 				.setTooltip(txt("How much damage you must take from another player within the window to force heavy battle. 2 HP = 1 heart, so 6 HP = 3 hearts."))
-				.setSaveConsumer(v -> c.playerDamageThresholdHp = v)
 				.build());
 		playerCombat.addEntry(eb.startDoubleField(txt("PvP damage window (seconds)"), c.playerDamageWindowSeconds)
 				.setDefaultValue(5.0).setMin(0.5).setMax(60.0)
@@ -213,11 +206,9 @@ public final class ClothConfigScreen {
 
 		// Bosses
 		ConfigCategory boss = builder.getOrCreateCategory(txt("Bosses"));
-		boss.addEntry(eb.startIntSlider(txt("Boss detection radius (blocks)"),
-						(int) Math.round(c.bossRadius), 1, 256)
-				.setDefaultValue(48)
+		boss.addEntry(roundedSlider(eb, "Boss detection radius (blocks)", c.bossRadius, 1, 256,
+				v -> c.bossRadius = v).setDefaultValue(48)
 				.setTooltip(txt("Detection radius used for bosses (Warden, Ender Dragon, Wither, etc.). Bosses force heavy battle."))
-				.setSaveConsumer(v -> c.bossRadius = v)
 				.build());
 		boss.addEntry(eb.startStrList(txt("Extra boss entity IDs"), new ArrayList<>(c.extraBossIds))
 				.setDefaultValue(new ArrayList<>())
@@ -260,14 +251,19 @@ public final class ClothConfigScreen {
 				.setTooltip(txt("If a new battle begins within this many seconds of the previous one ending, the track continues where it left off. After this window, a fresh track plays from the start."))
 				.setSaveConsumer(v -> c.resumeWithinSeconds = v)
 				.build());
-		resume.addEntry(eb.startIntSlider(txt("Resume-window mobs to continue"),
-						c.resumeAggroMobCount, 1, 50)
-				.setDefaultValue(3)
+		resume.addEntry(roundedSlider(eb, "Resume-window mobs to continue", c.resumeAggroMobCount, 1, 50,
+				v -> c.resumeAggroMobCount = v).setDefaultValue(3)
 				.setTooltip(txt("While inside the resume window, this many aggroed mobs is enough to re-start a battle, instead of the normal 'Aggroed mobs to start battle'. Lets the adrenaline keep going with fewer mobs right after a fight."))
-				.setSaveConsumer(v -> c.resumeAggroMobCount = v)
 				.build());
 
 		return builder.build();
+	}
+
+	private static IntSliderBuilder roundedSlider(ConfigEntryBuilder eb, String label, double saved,
+			int min, int max, Consumer<Integer> save) {
+		int initial = SettingInputs.sliderPosition(saved);
+		return eb.startIntSlider(txt(label), initial, min, Math.max(max, initial))
+				.setSaveConsumer(SettingInputs.onChange(initial, save));
 	}
 
 	private static MutableComponent folderLink(String musicFolderPath, String label) {
@@ -383,19 +379,15 @@ public final class ClothConfigScreen {
 				.build());
 
 		// Per-folder volume.
-		songs.addEntry(eb.startIntSlider(txt("Regular Battle folder volume"),
-						(int) Math.round(c.regularFolderVolume * 100), 0, 200)
-				.setDefaultValue(100)
+		songs.addEntry(roundedSlider(eb, "Regular Battle folder volume", c.regularFolderVolume * 100, 0, 200,
+				v -> c.regularFolderVolume = v / 100.0).setDefaultValue(100)
 				.setTextGetter(v -> txt(v + "%"))
 				.setTooltip(txt("Volume for the whole Regular Battle folder. Multiplies with each song's own volume."))
-				.setSaveConsumer(v -> c.regularFolderVolume = v / 100.0)
 				.build());
-		songs.addEntry(eb.startIntSlider(txt("Heavy Battle folder volume"),
-						(int) Math.round(c.heavyFolderVolume * 100), 0, 200)
-				.setDefaultValue(100)
+		songs.addEntry(roundedSlider(eb, "Heavy Battle folder volume", c.heavyFolderVolume * 100, 0, 200,
+				v -> c.heavyFolderVolume = v / 100.0).setDefaultValue(100)
 				.setTextGetter(v -> txt(v + "%"))
 				.setTooltip(txt("Volume for the whole Heavy Battle folder. Multiplies with each song's own volume."))
-				.setSaveConsumer(v -> c.heavyFolderVolume = v / 100.0)
 				.build());
 
 		addFolderSongs(songs, eb, c, lib, "Regular Battle", lib.regularTracks());
@@ -433,12 +425,10 @@ public final class ClothConfigScreen {
 
 
 			// Per-song volume.
-			kids.add(eb.startIntSlider(txt("Volume"),
-							(int) Math.round(savedVol * 100), 0, 200)
-					.setDefaultValue(100)
+			kids.add(roundedSlider(eb, "Volume", savedVol * 100, 0, 200,
+					v -> setting(c, key).volume = v / 100.0).setDefaultValue(100)
 					.setTextGetter(v -> txt(v + "%"))
 					.setTooltip(txt("This track's volume. Multiplies with the folder volume. 100% = unchanged, >100% boosts a quiet track."))
-					.setSaveConsumer(v -> setting(c, key).volume = v / 100.0)
 					.build());
 
 			// Start at (seconds).
@@ -446,69 +436,39 @@ public final class ClothConfigScreen {
 					.setDefaultValue(0.0).setMin(0.0).setMax(100000.0)
 					.setTooltip(txt("Heavy Playlist only. Seconds into the track where fresh playback starts. "
 							+ "0 = from the beginning."))
-					.setSaveConsumer(v -> setting(c, key).startSeconds = v)
+					.setSaveConsumer(SettingInputs.onChange(savedStartSec, v -> setting(c, key).startSeconds = v))
 					.build());
 
 			Double savedSeek = lib.seekSecondsFor(path);
-			kids.add(eb.startStrField(txt("Heavy starts at (seconds)"), savedSeek == null ? "" : savedSeek.toString())
+			String initial = savedSeek == null ? "" : savedSeek.toString();
+			Function<String, Optional<String>> validate = SettingInputs.seekValidator(initial,
+					() -> MusicChannel.inspectTrack(path), Minecraft.getInstance()::execute);
+			kids.add(eb.startStrField(txt("Heavy starts at (seconds)"), initial)
 					.setDefaultValue("")
 					.setTooltip(txt("Seek Mode split point in seconds, for example 42.5. Clear this field "
 							+ "to exclude the song. Changes apply on the next battle."))
-					.setErrorSupplier(validateSeekPoint(path))
-					.setSaveConsumer(v -> setting(c, key).seekSeconds = parseSeekPoint(v))
+					.setErrorSupplier(v -> validate.apply(v).map(ClothConfigScreen::txt))
+					.setSaveConsumer(SettingInputs.onChange(initial,
+							v -> setting(c, key).seekSeconds = SettingInputs.parseSeekPoint(v)))
 					.build());
 
 			// Frequency / pick weight, with a live normalized % readout.
-			kids.add(eb.startIntSlider(txt("Frequency"),
-							(int) Math.round(savedW), 0, 100)
-					.setDefaultValue(50)
+			kids.add(roundedSlider(eb, "Frequency", savedW, 0, 100,
+					v -> setting(c, key).weight = v).setDefaultValue(50)
 					.setTextGetter(v -> {
 						if (v <= 0) return txt("never");
-						double denom = folderTotalAtOpen - savedW + v;
-						double pct = denom > 0 ? (v * 100.0 / denom) : 0.0;
+						double weight = v == SettingInputs.sliderPosition(savedW) ? savedW : v;
+						double denom = folderTotalAtOpen - savedW + weight;
+						double pct = denom > 0 ? (weight * 100.0 / denom) : 0.0;
 						return txt(String.format("\u2248%.0f%% of this folder", pct));
 					})
 					.setTooltip(txt("Relative selection weight. Seek Mode compares eligible songs across both "
 							+ "folders. The percentage shown here is for this folder. 0 = never plays."))
-					.setSaveConsumer(v -> setting(c, key).weight = v)
 					.build());
 
 			songs.addEntry(eb.startSubCategory(txt("\u266A " + fileName), kids)
 					.setExpanded(false)
 					.build());
-		}
-	}
-
-	private static Function<String, Optional<Component>> validateSeekPoint(Path path) {
-		return new Function<String, Optional<Component>>() {
-			private CompletableFuture<MusicChannel.TrackFormat> inspection;
-
-			@Override
-			public Optional<Component> apply(String text) {
-				if (text.trim().isEmpty()) return Optional.empty();
-				Double seconds = parseSeekPoint(text);
-				if (seconds == null || seconds <= 0.0) {
-					return Optional.of(txt("Enter a positive number of seconds or leave the field blank."));
-				}
-				if (inspection == null) inspection = MusicChannel.inspectTrack(path);
-				if (!inspection.isDone()) return Optional.of(txt("Checking the song duration."));
-				MusicChannel.TrackFormat format = inspection.getNow(null);
-				if (format == null) return Optional.of(txt("Could not read this Ogg Vorbis track."));
-				if (!format.supportsSeek(seconds)) {
-					return Optional.of(txt(String.format(Locale.ROOT,
-							"Choose a point inside this %.3f-second track.", format.durationSeconds())));
-				}
-				return Optional.empty();
-			}
-		};
-	}
-
-	private static Double parseSeekPoint(String text) {
-		try {
-			double seconds = Double.parseDouble(text.trim());
-			return Double.isFinite(seconds) ? seconds : null;
-		} catch (NumberFormatException e) {
-			return null;
 		}
 	}
 

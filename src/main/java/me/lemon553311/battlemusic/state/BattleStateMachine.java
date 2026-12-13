@@ -76,7 +76,7 @@ public class BattleStateMachine {
 	private MusicChannel resumeChannel;
 	private Path resumeFile;
 	private long resumeFrame = -1L;
-	private long resumeStampNanos;
+	private double resumeElapsedSeconds;
 	private Phase resumePhase = Phase.IDLE;
 	private Double resumeSeekSeconds;
 	private BasicFileAttributes resumeFileVersion;
@@ -137,6 +137,8 @@ public class BattleStateMachine {
 			return;
 		}
 		if (paused) return;
+		// Use the same unpaused clock as fades and the PvP timeout.
+		if (resumeFile != null) resumeElapsedSeconds += dt;
 
 		if (player.isDeadOrDying()) {
 			if (!playerWasDead) {
@@ -168,8 +170,8 @@ public class BattleStateMachine {
 		int count = aggro.getAggroCount();
 		boolean boss = bosses.anyBossNearby(player, world, clientTick);
 
-		// pvp trigger: a burst of damage from another player forces heavy and can start
-		// a battle on its own. the combat-heat timer refreshes on every player hit so a
+		// A burst of damage from another player can start a battle using the
+		// configured PvP pool. The timer refreshes on every player hit so a
 		// long fight never cuts out; only player damage re-arms it (fall/lava after a
 		// duel must not keep pvp music alive with nobody around).
 		damage.update(player, world, clientTick);
@@ -181,10 +183,10 @@ public class BattleStateMachine {
 			playerCombatSecondsLeft = Math.max(0.0, playerCombatSecondsLeft - dt);
 		}
 		boolean playerCombatHot = playerCombatSecondsLeft > 0.0;
-		if (playerCombatHot && !playerCombatWasHot) {
-			BattleMusicClient.debug("PVP TRIGGER: took {} HP from another player within {}s -> forcing HEAVY (combat timeout {}s)",
+		if (config.debug && playerCombatHot && !playerCombatWasHot) {
+			BattleMusicClient.debug("PVP TRIGGER: took {} HP from players within {}s (pool={}, combat timeout {}s)",
 					String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDamageHp()),
-					config.playerDamageWindowSeconds, config.playerCombatTimeoutSeconds);
+					config.playerDamageWindowSeconds, config.playerCombatMusicPool, config.playerCombatTimeoutSeconds);
 		}
 		playerCombatWasHot = playerCombatHot;
 
@@ -275,7 +277,7 @@ public class BattleStateMachine {
 		boolean pvpHeavy = playerCombatHot && config.playerCombatMusicPool == BattleMusicConfig.PvpMusicPool.HEAVY;
 		if (boss || manyMobs || lowHp || pvpHeavy) {
 			phase = Phase.HEAVY;
-			if (lowHp && !boss && !manyMobs && !playerCombatHot) BattleMusicClient.onHeavyFromLowHp();
+			if (lowHp && !boss && !manyMobs && !pvpHeavy) BattleMusicClient.onHeavyFromLowHp();
 			nextTrackAttemptTick = clientTick;
 			continuingPlaylist = false;
 			if (battleSeekPoints == null) cancelPendingStart();
@@ -425,7 +427,6 @@ public class BattleStateMachine {
 			resumeChannel = activeChannel;
 			resumeFile = activeChannel.getLoaded();
 			resumePhase = playingPhase;
-			resumeStampNanos = nanoTime.getAsLong();
 			resumeSeekSeconds = activeChannel.getSeekSeconds();
 			resumeFileVersion = activeChannel.getFileVersion();
 		}
@@ -445,7 +446,7 @@ public class BattleStateMachine {
 			return false;
 		}
 		return (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
-				&& (nanoTime.getAsLong() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
+				&& resumeElapsedSeconds <= config.resumeWithinSeconds
 				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile)
 				&& (resumeSeekSeconds == null || resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile)))
 				&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion);
@@ -462,7 +463,7 @@ public class BattleStateMachine {
 		resumeChannel = null;
 		resumeFile = null;
 		resumeFrame = -1L;
-		resumeStampNanos = 0L;
+		resumeElapsedSeconds = 0.0;
 		resumePhase = Phase.IDLE;
 		resumeSeekSeconds = null;
 		resumeFileVersion = null;
@@ -476,6 +477,7 @@ public class BattleStateMachine {
 
 	// once-per-second status snapshot, gated by config.debug
 	private void logStatusThrottled(double dt, LocalPlayer player, int count, boolean boss, boolean qualifies, boolean playerCombatHot) {
+		if (!config.debug) return;
 		debugAccum += dt;
 		if (debugAccum < 1.0) return;
 		debugAccum = 0.0;

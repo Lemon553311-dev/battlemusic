@@ -26,8 +26,18 @@ public final class RecordingAudioLine implements SourceDataLine {
 	private volatile int lastPeak;
 	private volatile double lastFrequency;
 	private volatile int sectionBytes;
-	private volatile int lowChunks;
-	private volatile int highChunks;
+
+	// split.ogg has two 12,000-frame sections. A 50 ms window spans exactly
+	// 22 or 44 cycles. Keep counting across writes, even short partial writes.
+	private static final int WINDOW_FRAMES = 1200;
+	private static final int WINDOWS_PER_LOOP = 10;
+	private int windowFrames;
+	private int windowCrossings;
+	private int windowAudible;
+	private int previousSample;
+	private int windows;
+	private volatile int verifiedSeekLoops;
+	private volatile String seekFailure;
 
 	public RecordingAudioLine(boolean holdOnSignal) {
 		this.holdOnSignal = holdOnSignal;
@@ -48,7 +58,6 @@ public final class RecordingAudioLine implements SourceDataLine {
 	@Override
 	public int write(byte[] pcm, int offset, int length) {
 		// Estimate the first channel's tone independently of the decoder cursor.
-		// Only classify sufficiently long audible blocks of the split fixture.
 		int peak = 0;
 		int crossings = 0;
 		int previous = 0;
@@ -61,11 +70,7 @@ public final class RecordingAudioLine implements SourceDataLine {
 		int frames = length / format.getFrameSize();
 		lastPeak = peak;
 		lastFrequency = crossings * (double) format.getSampleRate() / frames;
-		if (frames >= 1024 && peak > 100) {
-			if (Math.abs(lastFrequency - 440) < 30) lowChunks++;
-			if (Math.abs(lastFrequency - 880) < 30) highChunks++;
-		}
-		sectionBytes += length;
+		recordSection(pcm, offset, length);
 		bytesWritten += length;
 		if (!hasSignal()) {
 			for (int i = offset; i < offset + length; i++) {
@@ -80,6 +85,35 @@ public final class RecordingAudioLine implements SourceDataLine {
 		return length;
 	}
 
+	private synchronized void recordSection(byte[] pcm, int offset, int length) {
+		sectionBytes += length;
+		if (seekFailure != null) return;
+		if (format.getFrameSize() != 2 || format.getSampleRate() != 24000 || format.getChannels() != 1) {
+			seekFailure = "Expected 24 kHz mono split fixture, got " + format;
+			return;
+		}
+		boolean heavy = flushCount != 0;
+		int expected = heavy ? 44 : 22;
+		for (int i = offset; i < offset + length; i += 2) {
+			int sample = (pcm[i] & 255) | (pcm[i + 1] << 8);
+			if (previousSample <= 0 && sample > 0) windowCrossings++;
+			if (Math.abs(sample) > 100) windowAudible++;
+			previousSample = sample;
+			if (++windowFrames < WINDOW_FRAMES) continue;
+			windows++;
+			// The initial Regular loop may be fading in. The Heavy jump has no fade.
+			if (heavy || windows > WINDOWS_PER_LOOP) {
+				if (windowAudible < WINDOW_FRAMES * 9 / 10 || Math.abs(windowCrossings - expected) > 1) {
+					seekFailure = "window " + windows + " expected " + expected * 20 + " Hz, measured "
+							+ windowCrossings * 20 + " Hz, audible frames " + windowAudible + "/" + WINDOW_FRAMES;
+					return;
+				}
+				if (windows % WINDOWS_PER_LOOP == 0) verifiedSeekLoops++;
+			}
+			windowFrames = windowCrossings = windowAudible = 0;
+		}
+	}
+
 	private static void awaitPlaybackGate(CountDownLatch gate) {
 		try {
 			if (!gate.await(15, TimeUnit.SECONDS)) {
@@ -90,14 +124,15 @@ public final class RecordingAudioLine implements SourceDataLine {
 		}
 	}
 
+	public void releaseWrite() { holdWrite.countDown(); }
 	public boolean hasSignal() { return signalWritten.getCount() == 0; }
 	public boolean awaitSignal() throws InterruptedException { return signalWritten.await(5, TimeUnit.SECONDS); }
 	public boolean awaitClosed() throws InterruptedException { return closed.await(5, TimeUnit.SECONDS); }
 	public int lastPeak() { return lastPeak; }
 	public double lastFrequency() { return lastFrequency; }
 	public int sectionBytes() { return sectionBytes; }
-	public int lowChunks() { return lowChunks; }
-	public int highChunks() { return highChunks; }
+	public int verifiedSeekLoops() { return verifiedSeekLoops; }
+	public String seekFailure() { return seekFailure; }
 	public int bytesWritten() { return bytesWritten; }
 	public byte[] firstSignalChunk() { return firstSignalChunk.clone(); }
 	public boolean wasDrained() { return drained; }
@@ -105,8 +140,10 @@ public final class RecordingAudioLine implements SourceDataLine {
 	public int flushCount() { return flushCount; }
 
 	@Override public void drain() { drained = true; }
-	@Override public void flush() {
-		sectionBytes = lowChunks = highChunks = 0;
+	@Override public synchronized void flush() {
+		windowFrames = windowCrossings = windowAudible = previousSample = 0;
+		sectionBytes = windows = verifiedSeekLoops = 0;
+		seekFailure = null;
 		flushCount++;
 	}
 	@Override public void stop() { running = false; }

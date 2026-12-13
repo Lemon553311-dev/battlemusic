@@ -87,6 +87,14 @@ java {
 	}
 }
 
+// Loom remaps the injector in the packaged bytecode. Forge also needs a
+// run argument in development and a manifest entry for installed jars.
+val mixinFile = "battlemusic.mixins.json"
+if (loader == "forge") {
+	loom.forge { mixinConfig(mixinFile) }
+	tasks.jar { manifest.attributes("MixinConfigs" to mixinFile) }
+}
+
 if (providers.gradleProperty("battleMusicClientTest").isPresent) {
 	apply(from = rootProject.file("gradle/client-tests.gradle"))
 }
@@ -104,6 +112,7 @@ tasks {
 			"fabric_api_id" to (project.findProperty("mod.fabric_api_id") ?: "fabric-api"),
 			"fabric_api_compat" to (project.findProperty("mod.fabric_api_compat") ?: "*"),
 			// ---- Forge / NeoForge metadata (blank on Fabric tiers) ----
+			"mixin_declaration" to (if (loader == "neoforge") "[[mixins]]\nconfig=\"$mixinFile\"\n" else ""),
 			"fml_range" to (project.findProperty("mod.fml_range") ?: ""),
 			"loader_dep_id" to (if (loader == "neoforge") "neoforge" else "forge"),
 			"dependency_requirement" to (if (loader == "neoforge") "type=\"required\"" else "mandatory=true"),

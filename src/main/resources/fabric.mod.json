@@ -18,6 +18,7 @@
 	"license": "MIT",
 	"icon": "assets/battlemusic/icon.png",
 	"environment": "client",
+	"mixins": ["battlemusic.mixins.json"],
 	"entrypoints": {
 		"client": [
 			"me.lemon553311.battlemusic.BattleMusicClient"

@@ -24,6 +24,8 @@ This mod plays your music files during mob/PVP battles.
 3. (optional, very recommended) [Mod Menu](https://modrinth.com/mod/modmenu) and [Cloth Config](https://modrinth.com/mod/cloth-config)
 
 
+Use NeoForge 26.4.0.6-beta or later on Minecraft 26.4. On Minecraft 1.20.5 and 1.21 the minimum NeoForge builds are 20.5.14-beta and 21.0.110-beta respectively. The 1.16.5 Fabric jar requires Fabric API 0.30.0 or later and Minecraft 1.16.2 or later in the 1.16 series.
+
 ## Adding your music
 
 On first launch the mod makes a `battlemusic` folder inside your Minecraft instance directory with two subfolders:
@@ -35,7 +37,7 @@ Heavy Battle/
 
 Add your music corresponding to the folder.
 
-**Requires Vorbis (`.ogg`) audio files.**
+**Use mono or stereo Ogg Vorbis files up to 128 MiB each.** This limit also applies to the warning sound.
 
 ### Seek Mode
 
@@ -52,8 +54,10 @@ The JSON equivalents are `"seekMode": true` and a numeric `"seekSeconds"` in the
 | File in `battlemusic/` | When it plays or appears |
 | --- | --- |
 | `low_hp.png` | Low health causes a battle to start in Heavy mode or switch to Heavy. **Heavy Battle → Heavy HP threshold** controls the health level. |
-| `one_totem.png` | Taking damage drops your total from two totems to one. Moving a totem without taking damage stays quiet. |
+| `one_totem.png` | Using a totem leaves you with one spare. Moving a totem stays quiet even if you just took damage. |
 | `warning_cue.ogg` | Either selected trigger plays this sound once. Use a mono or stereo Ogg Vorbis file. |
+
+If both warnings fire together, the totem image takes priority. If it is empty or invalid, the low HP image can still appear. The shared sound plays once.
 
 Both images use the same controls. **Image size** fits the image inside a percentage of the screen and keeps its proportions. The default is 40%. The flash changes from 80% to 30% transparency over 3 seconds, holds for 0 seconds, then fades completely over 1 second. At 0% transparency the image is opaque. At 100% it is invisible.
 
@@ -69,6 +73,8 @@ Warning cues start disabled on new installs. Upgrading preserves previously enab
 - **Heavy battle** can start when your health reaches a threshold (default 6 HP / 3 hearts), a boss is nearby, or enough mobs are aggroed (default 15). It stays Heavy until the fight ends.
 - **PvP** starts combat music after you take enough damage from another player (default 6 HP within 5 seconds). Further player hits refresh the PvP timeout (default 15 seconds). The music pool can be heavy, regular, or both.
 - After mob or boss combat ends, music waits for the fade-out delay (default 7 seconds). PvP-only fights begin fading when their timeout expires.
+
+If the mod cannot read your settings, it uses defaults for that session. Before saving replacements it backs up the original as `config/battlemusic.json.<id>.bak`. If that backup fails, the original stays in place. Check the game log for the filename.
 
 ## License
 

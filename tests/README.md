@@ -10,24 +10,26 @@ GameTest repeated the Wither and disconnect checks on just one version.
 JUnit exercised only the checked-in source branches. Publishing could start
 while client verification was still running.
 
-GitHub Actions now uses one matrix for builds, unit tests, client runs and
-publication. The target list comes from `settings.gradle.kts` and must match
-the pins in `stonecutter.properties.toml`. A target means one named
-Minecraft and loader pair. Compatibility ranges in publication metadata
-can list additional patches for a shared jar. Those additional patches do
-not get separate launches unless they have their own target.
+GitHub Actions builds each of the 32 targets, tests its generated Java sources,
+and runs the same Minecraft scenarios with the matching client and server.
+The installed-client jobs then boot each collected jar on every published
+Minecraft patch, including the 1.20.1 NeoForge fork of Forge. They also
+exercise the minimum NeoForge version for 26.4. These launches check startup
+with required dependencies only. The gameplay scenarios run separately
+on the named development targets with Cloth Config installed.
 
-Every push, pull request and manual build runs the same checks. Matrix
-failures do not cancel sibling targets. A release or publish dry run needs
-all builds and both test suites to pass. The active Stonecutter checkout
-only controls editing.
+Every push, pull request and manual build runs these checks. Matrix failures
+do not cancel sibling targets. A release or publish dry run requires successful
+builds, client runs, matching test reports and installed-jar checks. The
+active Stonecutter checkout only controls editing.
 
 ## Reading a result
 
 Open **Build & Release** for the commit being tested. The **Compare test
 results across all targets** job summarizes the actual XML reports and
 flags missing, skipped or different tests, even when counts happen to
-match. Each target has a build and unit-test job and a Minecraft job.
+match. The runner also discovers the plain zero-argument JUnit methods
+directly from the test sources so a suite missing everywhere fails the gate. Each target has a build and unit-test job and a Minecraft job.
 The latter writes a scenario table to the job summary. Download the
 matching artifacts even on success.
 
@@ -35,6 +37,8 @@ matching artifacts even on success.
 - `client-tests-<target>` includes `results.xml`, `results.md`, the incremental
   `events.tsv`, Gradle output, client and server logs, and the saved config.
   Look for `failure.txt`, crash reports or `opponent.log` when applicable.
+- `installed-<game>-<loader-version>` contains the launcher output, crash
+  reports and a success marker with the loaded class location and tick count.
 - Start at the first incomplete case. Compare its last phase, aggro count,
   HP, PvP damage, grace timer, tracks, PCM measurements and gains with
   the preceding server commands. If the JVM dies early, the runner log
@@ -59,19 +63,21 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | Threshold, visibility and fades | One Creeper stays below threshold, a wall blocks detection, two start Regular, both channels overlap during escalation and the final line fades closed |
 | Swarm and resume | Three attackers force Heavy, the recorded PCM cursor matches the saved frame, one attacker reopens the same track at that frame |
 | Song controls and recovery | Weight zero and invalid Vorbis force fallback, file replacement restores eligibility, start offset and live volume changes reach PCM |
-| Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet. A corrupt PNG allows sound and a corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
+| Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet. A corrupt PNG allows sound. Muting the playing cue silences the remaining samples. A corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
 | Low HP warning | A health drop causes Heavy, loads the replacement landscape PNG and plays exactly one imported cue at half volume. The flash expires and healing leaves Heavy latched. |
-| One totem warning | An inventory move stays quiet. A damage-associated two-to-one drop selects the portrait PNG and plays the shared sound. Unrelated damage stays out of PvP. |
-| PvP | A second client joins the same server, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout |
+| One totem warning | A manual move near nonlethal damage stays quiet. Real lethal hits consume equipped totems with one spare. Both triggers select the totem image when present, fall back to low HP and play one cue. |
+| PvP | A second client joins the same server, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout. Strength II hits then meet the default threshold through ordinary health and absorption independently |
 | Death and respawn | The death hold keeps audio open until a new player replaces the old one and the old line flushes |
-| Invalid seek | An out-of-range timestamp is rejected, the empty-pool notice is raised and the valid file stays playable |
-| Seek and disconnect | The first section loops at 440 Hz, escalation flushes once and loops at 880 Hz on the same line, disconnect clears both channels without draining or restarting |
+| Invalid seek | An unrelated settings change saves via the real Cloth button despite a stale split and preserves a fractional song weight. An out-of-range timestamp is rejected during playback, the empty-pool notice is raised and the valid file stays playable |
+| Seek and disconnect | The first section loops at 440 Hz, escalation flushes once and loops at 880 Hz on the same line, disabling in a 30-second fade clears resume, then disconnect clears both channels without draining or restarting |
 
 The Java Sound recording lines measure decoded PCM before a physical device.
 The split fixture is a one-second mono Vorbis file at 24 kHz with the tone
-change at frame 12,000. The client checks animation activation and expiry.
-It does not compare HUD pixels, assess perceived sound quality or exercise
-every possible combination of settings.
+change at frame 12,000. The suite requires two
+complete loops with the expected amplitude and tone in every 50 ms window
+after the initial fade allowance. The client checks animation activation,
+expiry and the rendered checkerboard on its private virtual display.
+Perceived audio quality and physical output devices still need a playtest.
 
 ## Unit tests
 
@@ -87,13 +93,14 @@ explicit expectations for their nearby-attack heuristic. No cases are skipped.
 ## Reproducing a job
 
 Use JDK 25 and Python 3.11 or newer. The client harness needs Linux with
-procfs, Xvfb, xauth, software OpenGL and the libraries installed by
+procfs, Xvfb, xauth, ImageMagick, software OpenGL and the libraries installed by
 `.github/workflows/client-tests.yml`. It creates an isolated directory
 under `build/client-tests/<target>/` for every run. The server setup
 writes `eula=true` in that directory.
 
 ```sh
 python3 .github/scripts/client-test.py --matrix
+python3 .github/scripts/client-test.py --installations
 python3 -m unittest discover -s .github/scripts
 # Set TARGET to the version-loader pair from the failed job.
 ./gradlew ":${TARGET}:buildAndCollect" :tests:test "-PtestTarget=$TARGET" --configure-on-demand --no-daemon
@@ -102,3 +109,18 @@ python3 .github/scripts/client-test.py "$TARGET"
 
 For fast game-free iteration, `./gradlew :tests:test --configure-on-demand`
 uses the checked-in sources. Only the complete Actions run verifies the matrix.
+
+
+## Installed client checks
+
+The installation matrix pairs each artifact with the Minecraft releases
+listed in `stonecutter.properties.toml`. Extra patch dependency pins live in
+`tests/installation-pins.toml`. For local reproduction, use the same
+checksum-verified HeadlessMC jar as the installed job in `release.yml`,
+point `HMC_JAR` at that file, set `GAME_JAVA_HOME` to the game's JDK,
+and keep JDK 25 on PATH. Pass one row of the installation matrix and the
+collected jar from its build target.
+
+```sh
+python3 .github/scripts/installed-test.py "$GAME" "$LOADER_VERSION" "$API_VERSION" "$JAR"
+```

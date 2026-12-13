@@ -98,6 +98,163 @@ class PlayerDamageTrackerTest {
 		assertFalse(tracker.isTriggered());
 	}
 
+	// Older clients need a melee signal. On clients with a synchronized
+	// attacker, keep the attacker outside the heuristic's reach.
+	private void playerHit(int tick) {
+		foe.setPos(Boolean.getBoolean("battleMusic.syncedDamage") ? 15.0 : 3.0, 0.0, 0.0);
+		self.setLastDamageSource(new DamageSource(foe));
+		self.hurtTime = 9;
+		swingAt(tick);
+	}
+
+	@Test
+	void delayedHealthReplacesEstimateAndTriggersAtOriginalHitTime() {
+		tracker.update(self, world, 1);
+		playerHit(2);
+		assertEquals(1.0, tracker.getRecentDamageHp());
+		self.setHealth(12f);
+		tracker.update(self, world, 3); // same hurtTime
+		assertEquals(8.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+		assertTrue(tracker.receivedThisTick(), "the combat timer must see the threshold crossing");
+		tracker.update(self, world, 4);
+		assertFalse(tracker.receivedThisTick());
+		tracker.update(self, world, 103);
+		assertEquals(0.0, tracker.getRecentDamageHp(), "the correction must not extend the damage window");
+	}
+
+	@Test
+	void secondHurtAnimationAndLateAbsorptionDoNotDuplicateTheHit() {
+		self.setAbsorptionAmount(4f);
+		tracker.update(self, world, 1);
+		playerHit(2);
+		self.hurtTime = 10;
+		self.setHealth(18f);
+		tracker.update(self, world, 3);
+		assertEquals(2.0, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick(), "a repeated animation must not re-arm combat");
+		self.setAbsorptionAmount(0f);
+		self.hurtTime = 9;
+		tracker.update(self, world, 4);
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.receivedThisTick());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
+	void healthBeforeSourceIsCreditedOnce() {
+		tracker.update(self, world, 1);
+		self.setHealth(12f);
+		self.hurtTime = 9;
+		if (Boolean.getBoolean("battleMusic.syncedDamage")) {
+			tracker.update(self, world, 2);
+			assertEquals(0.0, tracker.getRecentDamageHp());
+		} else {
+			swingAt(2);
+			assertEquals(8.0, tracker.getRecentDamageHp());
+		}
+		self.setLastDamageSource(new DamageSource(foe));
+		tracker.update(self, world, 3);
+		assertEquals(8.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+		assertEquals(Boolean.getBoolean("battleMusic.syncedDamage"), tracker.receivedThisTick());
+	}
+
+	@Test
+	void earlyAbsorptionLossAwaitsTheAnimation() {
+		self.setAbsorptionAmount(8f);
+		tracker.update(self, world, 1);
+		self.setAbsorptionAmount(2f);
+		tracker.update(self, world, 2);
+		assertFalse(tracker.receivedThisTick());
+		playerHit(3);
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
+	void lateLossCannotInflateAnOldMaskedHit() {
+		tracker.update(self, world, 1);
+		playerHit(2);
+		self.setHealth(12f);
+		self.hurtTime = 4;
+		tracker.update(self, world, 7);
+		assertEquals(1.0, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+		assertFalse(tracker.isTriggered());
+	}
+
+	@Test
+	void environmentalHitCannotCompleteAPlayerHit() {
+		tracker.update(self, world, 1);
+		playerHit(2);
+		self.setLastDamageSource(new DamageSource(null));
+		self.setHealth(12f);
+		self.hurtTime = 10;
+		if (!Boolean.getBoolean("battleMusic.syncedDamage")) self.fallDistance = 4f;
+		tracker.update(self, world, 3);
+		assertEquals(1.0, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+		assertFalse(tracker.isTriggered());
+	}
+
+	@Test
+	void knownEnvironmentalSourceSurvivesDelayedHealthAndBystanderSwing() {
+		tracker.update(self, world, 1);
+		self.setLastDamageSource(new DamageSource(null));
+		self.hurtTime = 9;
+		tracker.update(self, world, 2);
+		self.hurtTime = 10;
+		self.setHealth(12f);
+		self.fallDistance = 3f;
+		// Only the synced-source API can rule out a simultaneous nearby swing.
+		foe.swinging = Boolean.getBoolean("battleMusic.syncedDamage");
+		tracker.update(self, world, 3);
+		assertFalse(tracker.receivedThisTick());
+		assertEquals(0.0, tracker.getRecentDamageHp());
+	}
+
+	@Test
+	void newHitDoesNotReopenACompletedAnimation() {
+		tracker.update(self, world, 1);
+		playerHit(2);
+		self.hurtTime = 0;
+		tracker.update(self, world, 3);
+		self.setHealth(14f);
+		playerHit(4);
+		assertEquals(7.0, tracker.getRecentDamageHp());
+	}
+
+	@Test
+	void delayedAbsorptionReplacesEstimateUsingNearbyAttackAlone() {
+		self.setAbsorptionAmount(8f);
+		tracker.update(self, world, 1);
+		self.hurtTime = 10;
+		swingAt(2);
+		self.hurtTime = 9;
+		self.setAbsorptionAmount(2f);
+		tracker.update(self, world, 3);
+		assertTrue(tracker.receivedThisTick());
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
+	void adjacentPlayerHitsRemainDistinct() {
+		tracker.update(self, world, 1);
+		self.setHealth(17f);
+		playerHit(2);
+		if (!Boolean.getBoolean("battleMusic.syncedDamage")) {
+			self.hurtTime = 8;
+			tracker.update(self, world, 3);
+		}
+		self.setHealth(14f);
+		playerHit(4); // synchronized sources can distinguish hits without a timer increase
+		assertEquals(6.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.receivedThisTick());
+		assertTrue(tracker.isTriggered());
+	}
+
 	@Test
 	void singleHitCappedAtTwentyHp() {
 		self.setHealth(40.0F);

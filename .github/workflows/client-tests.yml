@@ -44,7 +44,7 @@ jobs:
           SDL_EGL: ${{ matrix.sdl_egl }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libflite1
+          sudo apt-get install -y xvfb xauth imagemagick libgl1-mesa-dri libflite1
           if [[ "$SDL_EGL" == true ]]; then
             sudo apt-get install -y libegl1 libegl-mesa0 mesa-vulkan-drivers
           fi
@@ -75,6 +75,7 @@ jobs:
             build/client-tests/runner.log
             build/client-tests/*/*/results.*
             build/client-tests/*/*/events.tsv
+            build/client-tests/*/*/warning-render.png
             build/client-tests/*/*/failure.txt
             build/client-tests/*/*/opponent.log
             build/client-tests/*/*/client/config/battlemusic.json

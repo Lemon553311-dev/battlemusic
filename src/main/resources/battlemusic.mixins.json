@@ -1,0 +1,10 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "me.lemon553311.battlemusic.mixin",
+	"compatibilityLevel": "JAVA_8",
+	"client": ["ClientPacketListenerMixin"],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

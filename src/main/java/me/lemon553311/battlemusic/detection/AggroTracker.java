@@ -22,13 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/**
- *
- * Approximates how many hostile mobs are aggroed on the player.
- *
- * i dont fucking know
- */
-
+/** Estimates active attackers from movement, aim and synchronized combat signals. */
 public class AggroTracker {
 	private final BattleMusicConfig config;
 
@@ -40,10 +34,7 @@ public class AggroTracker {
 	private final Map<Integer, Vec3> lastPos = new HashMap<>();
 	// entityId -> last tick the mob moved toward us, swung, or shot at us
 	private final Map<Integer, Long> lastActiveTick = new HashMap<>();
-	// closest distance held this window; movement only counts as engaged when it
-	// beats this, so pacing/jittering at a steady distance stops sustaining music
-	private final Map<Integer, Double> approachAnchorSq = new HashMap<>();
-	private final Map<Integer, Long> approachAnchorTick = new HashMap<>();
+	private final Map<Integer, Approach> approaches = new HashMap<>();
 	// entityId -> last tick a normally-neutral mob actually attacked us
 	private final Map<Integer, Long> neutralCombatTick = new HashMap<>();
 
@@ -88,8 +79,7 @@ public class AggroTracker {
 		lastDistSq.clear();
 		lastPos.clear();
 		lastActiveTick.clear();
-		approachAnchorSq.clear();
-		approachAnchorTick.clear();
+		approaches.clear();
 		neutralCombatTick.clear();
 		aggroCount = 0;
 		lastInRange = 0;
@@ -161,7 +151,7 @@ public class AggroTracker {
 			inRangeNow.add(id);
 
 			boolean closing = isClosing(mob, player, distSq);
-			updateActivity(mob, id, now, distSq, shootingAtUs);
+			updateActivity(mob, player, id, now, distSq, shootingAtUs);
 			lastDistSq.put(id, distSq);
 
 			if (looksAggroed(mob, player, world, playerEye, closing, now)) {
@@ -174,8 +164,7 @@ public class AggroTracker {
 		lastDistSq.keySet().retainAll(inRangeNow);
 		lastPos.keySet().retainAll(inRangeNow);
 		lastActiveTick.keySet().retainAll(inRangeNow);
-		approachAnchorSq.keySet().retainAll(inRangeNow);
-		approachAnchorTick.keySet().retainAll(inRangeNow);
+		approaches.keySet().retainAll(inRangeNow);
 		neutralCombatTick.keySet().retainAll(inRangeNow);
 
 		// count entities still inside the stickiness window, prune the rest
@@ -217,6 +206,9 @@ public class AggroTracker {
 		if (HostileStateSignals.isObviouslyAggressive(mob)) {
 			return !config.requireLineOfSight || hasLineOfSight(mob, world, playerEye);
 		}
+		// Endermen implement Enemy even while calm. Their synced anger flag
+		// takes precedence over movement and aim in both detection modes.
+		if (HostileStateSignals.isEnderman(mob)) return false;
 
 		if (!isHeadAimedAtPlayer(mob, player, playerEye)) return false;
 		if (config.requireActiveEngagement) {
@@ -233,7 +225,7 @@ public class AggroTracker {
 
 	// record whether the mob actually engaged this tick: a real approach, a melee
 	// swing, or shooting at us. head-turning alone never refreshes this.
-	private void updateActivity(Mob mob, int id, long now, double distSq, boolean shootingAtUs) {
+	private void updateActivity(Mob mob, LocalPlayer player, int id, long now, double distSq, boolean shootingAtUs) {
 		Vec3 pos = mob.position();
 		Vec3 prev = lastPos.put(id, pos);
 		double moveSq;
@@ -248,9 +240,10 @@ public class AggroTracker {
 
 		boolean moveCounts;
 		if (config.engagementRequiresClosing) {
-			// only a genuine net approach counts: must beat the closest distance held
-			// this window, so pacing/circling at a steady distance doesn't
-			moveCounts = moveSq > MOVE_EPSILON_SQ && isNetApproaching(id, now, distSq);
+			// Sample even stationary mobs. The player can close the gap alone.
+			Approach approach = approaches.computeIfAbsent(id, ignored -> new Approach());
+			moveCounts = approach.advanced(now, Math.sqrt(distSq)) && moveSq > MOVE_EPSILON_SQ
+					&& prev != null && movedTowardPlayer(prev, pos, player);
 		} else {
 			moveCounts = moveSq > MOVE_EPSILON_SQ;
 		}
@@ -265,24 +258,31 @@ public class AggroTracker {
 		}
 	}
 
-	// true when the mob got meaningfully closer than the nearest distance held in the
-	// recent window; the anchor ratchets down as it approaches
-	private boolean isNetApproaching(int id, long now, double distSq) {
-		Long anchorTick = approachAnchorTick.get(id);
-		Double anchor = approachAnchorSq.get(id);
-		if (anchor == null || anchorTick == null || now - anchorTick > ACTIVE_WINDOW_TICKS) {
-			approachAnchorSq.put(id, distSq);
-			approachAnchorTick.put(id, now);
-			return false;
-		}
-		double dist = Math.sqrt(distSq);
-		double anchorDist = Math.sqrt(anchor);
-		if (dist < anchorDist - APPROACH_MARGIN) {
-			approachAnchorSq.put(id, distSq);
-			approachAnchorTick.put(id, now);
+	// Compare the mob's two positions against the same player position. A
+	// player overtaking a retreating mob can shrink the distance on every tick.
+	private static boolean movedTowardPlayer(Vec3 prev, Vec3 pos, LocalPlayer player) {
+		double oldX = prev.x - player.getX(), oldZ = prev.z - player.getZ();
+		double newX = pos.x - player.getX(), newZ = pos.z - player.getZ();
+		return newX * newX + newZ * newZ < oldX * oldX + oldZ * oldZ;
+	}
+
+	private static final class Approach {
+		private double anchor = Double.NaN;
+		private long lastNearTick;
+
+		boolean advanced(long now, double distance) {
+			// A pacing mob keeps revisiting its nearest position. Retain the
+			// anchor until it has stayed farther away for the entire window.
+			if (Double.isNaN(anchor) || now - lastNearTick > ACTIVE_WINDOW_TICKS) {
+				anchor = distance;
+				lastNearTick = now;
+				return false;
+			}
+			if (distance <= anchor + APPROACH_MARGIN) lastNearTick = now;
+			if (distance >= anchor - APPROACH_MARGIN) return false;
+			anchor = distance;
 			return true;
 		}
-		return false;
 	}
 
 	// true if the mob moved/attacked within the activity window; swinging right now

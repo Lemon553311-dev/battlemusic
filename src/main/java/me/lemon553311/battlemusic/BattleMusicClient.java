@@ -119,6 +119,7 @@ public class BattleMusicClient implements ClientModInitializer {
 		stateMachine.onClientTick(connected ? client.player : null, connected ? client.level : null,
 				client.isPaused(), musicVolume,
 				() -> client.getMusicManager().stopPlaying());
+		warningCues.finishClientTick(client);
 	}
 
 	/** left a world/server -> stop the music */
@@ -146,6 +147,10 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	public static BattleStateMachine stateMachine() {
 		return stateMachine;
+	}
+
+	public static void onTotemActivation(LocalPlayer player) {
+		if (warningCues != null) warningCues.onTotemActivation(player);
 	}
 
 	public static void onHeavyFromLowHp() {

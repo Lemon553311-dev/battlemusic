@@ -158,6 +158,32 @@ class BattleStateMachineTest {
 	}
 
 	@Test
+	void pauseDuringAndAfterFadePreservesTheRemainingResumeWindow() {
+		fadeOutOfHeavyBattle();
+		for (int i = 0; i < 20; i++) tick(true);
+		assertEquals(heavyTrack, regular.getLoaded());
+		tick(); // finish fading, with half the resume window remaining
+		assertNull(regular.getLoaded());
+		for (int i = 0; i < 20; i++) tick(true);
+		addAggressiveMob();
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		assertEquals(12345L, regular.startFrame);
+	}
+
+	@Test
+	void pauseDoesNotRestartAnAlreadyPartlyElapsedResumeWindow() {
+		fadeOutOfHeavyBattle();
+		tick();
+		for (int i = 0; i < 20; i++) tick(true);
+		tick();
+		addAggressiveMob();
+		tick(); // three unpaused ticks since fade, beyond the half-second window
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
 	void replacingAPlaylistFileDuringFadeStartsTheNewFileAtItsOwnOffset() throws Exception {
 		config.resumeWithinSeconds = 30;
 		config.fadeOutDurationSeconds = 30;
@@ -261,6 +287,35 @@ class BattleStateMachineTest {
 
 		assertEquals(heavyTrack, regular.getLoaded());
 		assertNull(heavy.getLoaded());
+		assertEquals(0, BattleMusicClient.heavyFromLowHpCalls, "PvP alone forces Heavy");
+	}
+
+	@Test
+	void mixedMobBattleAlertsWhenLowHpForcesHeavyWithRegularPvpPool() {
+		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.REGULAR, 1);
+	}
+
+	@Test
+	void mixedMobBattleAlertsWhenLowHpForcesHeavyWithBothPvpPool() {
+		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.BOTH, 1);
+	}
+
+	@Test
+	void mixedMobBattleSkipsLowHpAlertWhenPvpAlreadyForcesHeavy() {
+		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.HEAVY, 0);
+	}
+
+	private void verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool pool, int expectedAlerts) {
+		config.playerCombatMusicPool = pool;
+		addAggressiveMob();
+		addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(regularTrack, regular.getLoaded());
+		beginPvpBattle();
+		tick();
+		assertEquals(heavyTrack, heavy.getLoaded());
+		assertEquals(expectedAlerts, BattleMusicClient.heavyFromLowHpCalls);
 	}
 
 	@Test
@@ -275,6 +330,7 @@ class BattleStateMachineTest {
 
 		assertEquals(heavyTrack, regular.getLoaded());
 		assertNull(heavy.getLoaded());
+		assertEquals(0, BattleMusicClient.heavyFromLowHpCalls, "PvP Both started in the Regular phase");
 	}
 
 	@Test
