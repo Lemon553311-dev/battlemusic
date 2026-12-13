@@ -119,7 +119,7 @@ public class PlayerDamageTracker {
 			recentDamage -= window.pollFirst().amount;
 		}
 		if (recentDamage < 0.0) recentDamage = 0.0;
-		if (pendingHit != null && (now - pendingHit.tick > Math.min(SYNC_TICKS, windowTicks)
+		if (pendingHit != null && (now - pendingHit.tick > Math.min(LATENCY_TICKS, windowTicks)
 				|| (pendingHit.hurt && hurt == 0))) {
 			pendingHit = null;
 		}
@@ -132,7 +132,26 @@ public class PlayerDamageTracker {
 		float hpLoss = Math.max(0f, lastSelfHealth - cur);
 		float absorptionLoss = Math.max(0f, lastAbsorption - absorption);
 		if (hit || hpLoss > 0 || absorptionLoss > 0) {
+			// Absorption is tracked entity data. It can lag behind the damage
+			// packet by several frames. Only reconcile a late decrease against
+			// a still-playing, masked hit that had absorption when it landed.
+			if (pendingHit != null && now - pendingHit.tick > SYNC_TICKS
+					&& !(pendingHit.maskedByAbsorption && pendingHit.attributed && !hit
+					&& hpLoss == 0 && absorptionLoss > 0 && pendingHit.absorption == 0
+					&& pendingHit.health == 0)) {
+				pendingHit = null;
+			}
+			BattleMusicClient.debug("Damage tick {}: source={} hurt={} HP={} (-{}) absorption={} (-{})",
+					now, source, hurt, cur, hpLoss, absorption, absorptionLoss);
 			reconcile(player, now, hit, source, hpLoss, absorptionLoss);
+		}
+		// Older servers can deliver the attack before the attacker's swing.
+		// Never reverse a known non-player source or a fall/fire veto.
+		if (pendingHit != null && pendingHit.allowLateSwing && !pendingHit.attributed
+				&& pendingHit.source == Source.UNKNOWN && now - pendingHit.tick <= SYNC_TICKS
+				&& lastMeleeThreatTick == now && !environmentalCauseActive(player)) {
+			pendingHit.attributed = true;
+			creditPendingHit();
 		}
 
 		lastSelfHealth = cur;
@@ -225,6 +244,8 @@ public class PlayerDamageTracker {
 		pendingHit.absorption += absorptionLoss;
 		if (hit && !pendingHit.hurt) {
 			pendingHit.hurt = true;
+			pendingHit.maskedByAbsorption = lastAbsorption > 0;
+			pendingHit.allowLateSwing = !environmental;
 			pendingHit.attributed = nearbyAttack(player, now);
 		}
 		if (source != Source.UNKNOWN) {
@@ -237,6 +258,10 @@ public class PlayerDamageTracker {
 			return;
 		}
 
+		creditPendingHit();
+	}
+
+	private void creditPendingHit() {
 		// Replace the provisional amount in the original window entry. A
 		// correction should wake combat on a threshold crossing without
 		// treating every late packet as another hit for the timeout.
@@ -317,6 +342,8 @@ public class PlayerDamageTracker {
 		Source source = Source.UNKNOWN;
 		boolean hurt;
 		boolean attributed;
+		boolean maskedByAbsorption;
+		boolean allowLateSwing;
 		float health;
 		float absorption;
 		double amount;

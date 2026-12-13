@@ -89,6 +89,10 @@ def installation_matrix():
         version = tuple(map(int, name.split("-")[0].split(".")))
         java = 25 if version >= (26,) else 21 if version >= (1, 20, 5) else (
             17 if version >= (1, 18) else 16 if version >= (1, 17) else 8)
+        # Forge 35 uses the ManifestEntryVerifier constructor removed in 8u322.
+        # Only the offline, isolated 1.16.4 game process needs the legacy JDK.
+        if name == "1.16.4-forge":
+            java = "8.0.312"
         matrix.append(dict(game=name, target=target, loader=release, api=api, java=java))
     return {"include": matrix}
 

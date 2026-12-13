@@ -67,6 +67,7 @@ class ClientRunnerTest(unittest.TestCase):
         self.assertEqual(len(jobs), len({(j["game"], j["loader"]) for j in jobs}))
         for job in jobs:
             self.assertEqual(job["game"].endswith("-fabric"), job["api"] != "none")
+        self.assertEqual(["8.0.312"], [j["java"] for j in jobs if j["game"] == "1.16.4-forge"])
         self.assertIn(("1.20.1-neoforge", "1.20.1-forge"), {(j["game"], j["target"]) for j in jobs})
         self.assertIn(("26.4-neoforge", "26.4.0.6-beta"), {(j["game"], j["loader"]) for j in jobs})
 

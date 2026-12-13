@@ -2,6 +2,7 @@
 """Check the collected jar in a stock client, with only required dependencies."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,8 @@ import subprocess
 import tempfile
 import time
 import tomllib
-from urllib.request import urlopen
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 
@@ -53,6 +55,13 @@ def verify_jar(path, version, loader):
         else:
             file = "neoforge.mods.toml" if game >= (1, 20, 5) else "mods.toml"
             metadata = tomllib.loads(jar.read("META-INF/" + file).decode())
+            if game < (1, 20, 5):
+                deps = metadata["dependencies"]["battlemusic"]
+                if {dep["modId"] for dep in deps} != {"minecraft", "neoforge"} or any(
+                        dep.get("mandatory") is not True or dep.get("type") != "required" for dep in deps):
+                    raise ValueError("Expected dependencies for both FML 1 and 2")
+            if game >= (26,) and "pack.mcmeta" in jar.namelist():
+                raise ValueError("NeoForge 26.x should supply default resource pack metadata")
             registered = any(item["config"] == MIXINS for item in metadata.get("mixins", []))
         if not registered:
             raise ValueError(f"{path} does not register {MIXINS} for {loader}")
@@ -80,16 +89,28 @@ def hmc_version(version, loader, pin):
 
 
 def install_api(mods, api):
+    # Older Maven artifacts are metadata-only jars. The published distribution
+    # includes the actual lifecycle, networking and rendering modules.
     name = f"fabric-api-{api}.jar"
-    url = f"https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/{api}/{name}"
+    url = f"https://api.modrinth.com/v2/project/P7dR8mSH/version/{quote(api)}"
+    headers = {"User-Agent": "Lemon553311-dev/battlemusic/client-tests"}
     for attempt in range(3):
         try:
-            with urlopen(url + ".sha1", timeout=60) as response:
-                sha1 = response.read().decode().strip()
-            with urlopen(url, timeout=90) as response:
+            with urlopen(Request(url, headers=headers), timeout=60) as response:
+                release = json.load(response)
+            files = [file for file in release["files"] if file["filename"] == name]
+            if release["version_number"] != api or len(files) != 1:
+                raise ValueError(f"Expected one published distribution for {name}")
+            artifact = files[0]
+            with urlopen(Request(artifact["url"], headers=headers), timeout=90) as response:
                 contents = response.read()
-            if hashlib.sha1(contents).hexdigest() != sha1:
+            if hashlib.sha512(contents).hexdigest() != artifact["hashes"]["sha512"]:
                 raise ValueError(f"Invalid checksum for {name}")
+            with ZipFile(BytesIO(contents)) as jar:
+                metadata = json.loads(jar.read("fabric.mod.json"))
+                if metadata["version"] != api or not metadata.get("jars"):
+                    raise ValueError(f"Incorrect or incomplete Fabric API distribution for {name}")
+                print(f"Verified {name} with {len(metadata['jars'])} nested modules", flush=True)
             (mods / name).write_bytes(contents)
             return
         except OSError:

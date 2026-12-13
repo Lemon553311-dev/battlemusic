@@ -121,6 +121,11 @@ point `HMC_JAR` at that file, set `GAME_JAVA_HOME` to the game's JDK,
 and keep JDK 25 on PATH. Pass one row of the installation matrix and the
 collected jar from its build target.
 
+The isolated Forge 1.16.4 game uses Temurin 8u312. Its launcher calls a Java
+constructor removed in 8u322. Keep the launcher itself on JDK 25. Fabric
+checks use the full distribution from Modrinth and verify the SHA-512 hash
+and nested modules. Older Maven jars contain only metadata.
+
 ```sh
 python3 .github/scripts/installed-test.py "$GAME" "$LOADER_VERSION" "$API_VERSION" "$JAR"
 ```

@@ -240,6 +240,58 @@ class PlayerDamageTrackerTest {
 	}
 
 	@Test
+	void swingAfterDamageCreditsTheOriginalHitOnce() {
+		tracker.update(self, world, 1);
+		self.setHealth(13f);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		assertFalse(tracker.isTriggered());
+		self.hurtTime = 9;
+		swingAt(3);
+		assertEquals(7.0, tracker.getRecentDamageHp());
+		assertTrue(tracker.receivedThisTick());
+		assertTrue(tracker.isTriggered());
+		swingAt(4);
+		assertEquals(7.0, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
+	void lateSwingCannotReclassifyKnownOrEnvironmentalDamage() {
+		tracker.update(self, world, 1);
+		if (Boolean.getBoolean("battleMusic.syncedDamage")) self.setLastDamageSource(new DamageSource(null));
+		else self.fallDistance = 4;
+		self.setHealth(12f);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		self.fallDistance = 0;
+		swingAt(3);
+		assertEquals(0, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
+	void absorptionSyncCanArriveLateDuringTheSameMaskedHit() {
+		self.setAbsorptionAmount(8f);
+		tracker.update(self, world, 1);
+		playerHit(2);
+		assertEquals(1, tracker.getRecentDamageHp());
+		for (int tick = 3; tick <= 7; tick++) {
+			self.hurtTime--;
+			tracker.update(self, world, tick);
+		}
+		self.setAbsorptionAmount(1f);
+		tracker.update(self, world, 8);
+		assertEquals(7, tracker.getRecentDamageHp());
+		assertTrue(tracker.receivedThisTick());
+		assertTrue(tracker.isTriggered());
+		self.setAbsorptionAmount(0f);
+		tracker.update(self, world, 9);
+		assertEquals(7, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
 	void adjacentPlayerHitsRemainDistinct() {
 		tracker.update(self, world, 1);
 		self.setHealth(17f);

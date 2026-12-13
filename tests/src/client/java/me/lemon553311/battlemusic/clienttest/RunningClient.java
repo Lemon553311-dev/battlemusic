@@ -183,6 +183,8 @@ final class RunningClient {
 		Object state = state();
 		StringBuilder result = new StringBuilder();
 		result.append("player=").append(player() == null ? "absent" : ticks() + "t hp=" + call(player(), "getHealth"));
+		if (player() != null) result.append(" absorption=").append(call(player(), "getAbsorptionAmount"))
+				.append(" hurt=").append(read(player(), "hurtTime"));
 		result.append(" phase=").append(read(state, "phase"));
 		result.append(" aggro=").append(call(read(state, "aggro"), "getAggroCount"));
 		result.append(" pvpHP=").append(call(read(state, "damage"), "getRecentDamageHp"));
@@ -202,20 +204,9 @@ final class RunningClient {
 				&& screen() == null && overlay() == null);
 	}
 
-	// Legacy servers reset the attack cooldown on swing. A five-client-tick
-	// gap can be only four server ticks (0.848 HP instead of a full 1 HP).
-	// Allow for skew while keeping the observed swing fresh for attribution.
+	// Leave room for server/client skew when waiting for a full-strength hit.
 	void prepareHit() throws Exception {
-		long start = onClient(() -> {
-			Class<?> hand = type("net.minecraft.world.InteractionHand");
-			try {
-				call(player(), "swing", new Class<?>[] {hand}, hand.getField("MAIN_HAND").get(null));
-			} catch (NoSuchMethodException newerAnimation) {
-				// The newer protocol sends the animation with the attack.
-				type("net.minecraft.world.entity.LivingEntity").getMethod("isSwinging");
-			}
-			return ticks();
-		});
+		long start = onClient(this::ticks);
 		long sent = System.nanoTime();
 		await("the unarmed attack cooldown", 10, () -> ticks() >= start + 8
 				&& System.nanoTime() - sent >= TimeUnit.MILLISECONDS.toNanos(350));
@@ -229,6 +220,15 @@ final class RunningClient {
 		call(read(minecraft, "gameMode"), "attack",
 				new Class<?>[] {type("net.minecraft.world.entity.player.Player"),
 						type("net.minecraft.world.entity.Entity")}, player(), target);
+		// Vanilla swings immediately after sending the attack. Swinging before
+		// the cooldown wait can leave older clients with no visible attacker.
+		Class<?> hand = type("net.minecraft.world.InteractionHand");
+		try {
+			call(player(), "swing", new Class<?>[] {hand}, hand.getField("MAIN_HAND").get(null));
+		} catch (NoSuchMethodException newerAnimation) {
+			// The newer protocol sends the animation with the attack.
+			type("net.minecraft.world.entity.LivingEntity").getMethod("isSwinging");
+		}
 	}
 
 	List<Object> livingEntities(String simpleName) throws Exception {

@@ -60,12 +60,12 @@ tasks {
 			"loader_range" to (project.findProperty("mod.loader_range") ?: ""),
 			"mc_range_maven" to (project.findProperty("mod.mc_range_maven") ?: ""),
 			"client_side_only_line" to (project.findProperty("mod.client_side_only_line") ?: "clientSideOnly=true"),
-			"pack_format" to (project.findProperty("mod.pack_format") ?: "80"),
 		)
 		props.forEach { (key, value) -> inputs.property(key, value) }
 		filesMatching("META-INF/neoforge.mods.toml") { expand(props) }
-		filesMatching("pack.mcmeta") { expand(props) }
-		exclude("fabric.mod.json", "META-INF/mods.toml")
+		// Let NeoForge generate matching pack metadata for this game patch.
+		// The older pack_format-only schema crashes the 26.1 resource loader.
+		exclude("pack.mcmeta", "fabric.mod.json", "META-INF/mods.toml")
 	}
 
 	register<Copy>("buildAndCollect") {
