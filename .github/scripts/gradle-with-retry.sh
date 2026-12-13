@@ -4,14 +4,22 @@ set -euo pipefail
 build=(bash ./gradlew "$@" --console=plain)
 if [[ "${RECORD_DEPENDENCIES:-}" == true ]]; then
   mkdir -p build
-  : > build/dependencies.jsonl
   build+=(--init-script .github/scripts/dependencies.init.gradle --no-configuration-cache)
 fi
+
+run_gradle_build() {
+  # Only the successful attempt belongs in the submitted dependency graph.
+  if [[ "${RECORD_DEPENDENCIES:-}" == true ]]; then
+    : > build/dependencies.jsonl
+  fi
+  "${build[@]}" "$@"
+}
+
 build_log=$(mktemp)
 trap 'rm -f "$build_log"' EXIT
 
 for delay in 10 30; do
-  if "${build[@]}" 2>&1 | tee "$build_log"; then
+  if run_gradle_build 2>&1 | tee "$build_log"; then
     exit 0
   else
     build_status=$?
@@ -36,4 +44,4 @@ for delay in 10 30; do
 done
 
 # On the last attempt, bypass stale Maven lookup results and log the failing URL if available.
-"${build[@]}" "${refresh[@]}" --info
+run_gradle_build "${refresh[@]}" --info

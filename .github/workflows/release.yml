@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      collect_checksums:
+        description: Generate candidate checksums on clean runners for manual review. Disables publishing and dependency submission.
+        type: boolean
+        default: false
       publish_test:
         description: >-
           Also run the Modrinth/CurseForge publish steps on every target in
@@ -43,11 +47,12 @@ jobs:
     uses: ./.github/workflows/client-tests.yml
     with:
       matrix: ${{ needs.targets.outputs.matrix }}
+      collect_checksums: ${{ inputs.collect_checksums || false }}
 
   build:
     env:
       RECORD_DEPENDENCIES: 'true'
-      COLLECT_CHECKSUMS: 'true'
+      COLLECT_CHECKSUMS: ${{ inputs.collect_checksums || false }}
     needs: targets
     name: Build and unit-test ${{ matrix.target }}
     strategy: &targets
@@ -72,7 +77,7 @@ jobs:
 
       - name: Record candidate Gradle checksums
         if: env.COLLECT_CHECKSUMS == 'true'
-        run: python3 .github/scripts/collect-checksums.py
+        run: python3 .github/scripts/gradle_checksums.py
       - name: Upload resolved dependencies
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -127,19 +132,45 @@ jobs:
         run: python3 .github/scripts/client-test.py --summary reports
 
   inventory:
-    name: Collect dependency inventory
+    name: Verify Gradle dependency inventory
     needs: [build, client-tests]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: dependencies-*
           path: inventory
+      - name: Check both resolutions for every target and assemble one snapshot
+        run: python3 .github/scripts/dependency_graph.py inventory ${{ inputs.collect_checksums && '--checksums' || '' }}
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: dependency-inventory
-          path: inventory
+          path: build/dependency-report
           if-no-files-found: error
+
+  # No code checkout, Gradle execution or PR artifacts in the write-enabled job.
+  submission:
+    name: Submit Gradle dependencies
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: inventory
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dependency-inventory
+          path: report
+      - name: Submit snapshots for all Minecraft versions and loaders
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
+            '.sha == $sha and .ref == $ref and (.manifests | length > 0)' report/snapshot.json > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input report/snapshot.json
 
   installed:
     name: Installed ${{ matrix.game }} (${{ matrix.loader }})
@@ -192,8 +223,8 @@ jobs:
 
   # Reuse the exact jars built by the successful matrix jobs.
   publish:
-    needs: [targets, build, client-tests, verification, installed]
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_test)
+    needs: [targets, build, client-tests, verification, installed, inventory]
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_test && !inputs.collect_checksums)
     strategy: *targets
     runs-on: ubuntu-latest
     steps:

@@ -3,6 +3,9 @@ name: Minecraft Client Tests
 on:
   workflow_call:
     inputs:
+      collect_checksums:
+        type: boolean
+        default: false
       matrix:
         type: string
         required: true
@@ -17,7 +20,7 @@ jobs:
   client:
     env:
       RECORD_DEPENDENCIES: 'true'
-      COLLECT_CHECKSUMS: 'true'
+      COLLECT_CHECKSUMS: ${{ inputs.collect_checksums }}
     name: Minecraft ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -63,7 +66,7 @@ jobs:
 
       - name: Record candidate Gradle checksums
         if: env.COLLECT_CHECKSUMS == 'true'
-        run: python3 .github/scripts/collect-checksums.py
+        run: python3 .github/scripts/gradle_checksums.py
       - name: Upload resolved dependencies
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

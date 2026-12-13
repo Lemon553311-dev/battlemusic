@@ -21,7 +21,9 @@ on the named development targets with Cloth Config installed.
 Every push, pull request and manual build runs these checks. Matrix failures
 do not cancel sibling targets. A release or publish dry run requires successful
 builds, client runs, matching test reports and installed-jar checks. The
-active Stonecutter checkout only controls editing.
+active Stonecutter checkout only controls editing. See the
+[dependency checks](../.github/DEPENDENCIES.md) for checksum failures, proposed
+upgrades and the dependency graph submitted by these same jobs.
 
 ## Reading a result
 
