@@ -2,6 +2,11 @@
 set -euo pipefail
 
 build=(bash ./gradlew "$@" --console=plain)
+if [[ "${RECORD_DEPENDENCIES:-}" == true ]]; then
+  mkdir -p build
+  : > build/dependencies.jsonl
+  build+=(--init-script .github/scripts/dependencies.init.gradle --no-configuration-cache)
+fi
 build_log=$(mktemp)
 trap 'rm -f "$build_log"' EXIT
 
