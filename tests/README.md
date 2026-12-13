@@ -23,7 +23,7 @@ do not cancel sibling targets. A release or publish dry run requires successful
 builds, client runs, matching test reports and installed-jar checks. The
 active Stonecutter checkout only controls editing. See the
 [dependency checks](../.github/DEPENDENCIES.md) for checksum failures, proposed
-upgrades and the dependency graph submitted by these same jobs.
+upgrades and the dependency inventory collected by these same jobs.
 
 ## Reading a result
 
