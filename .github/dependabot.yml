@@ -13,32 +13,6 @@ updates:
         applies-to: "security-updates"
         patterns: ["*"]
 
-  - package-ecosystem: "gradle"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    # The game, loaders and mod APIs are a compatibility set for each target.
-    # Update these together in stonecutter.properties.toml and the install pins.
-    ignore:
-      - dependency-name: "com.mojang:*"
-      - dependency-name: "net.fabricmc:fabric-loader"
-      - dependency-name: "net.fabricmc.fabric-api:*"
-      - dependency-name: "net.minecraftforge:forge"
-      - dependency-name: "net.neoforged:neoforge"
-      - dependency-name: "me.shedaniel.cloth:*"
-      - dependency-name: "com.terraformersmc:modmenu"
-      - dependency-name: "maven.modrinth:modmenu"
-    groups:
-      # Keep the JUnit engine, API and platform launcher on compatible releases.
-      junit:
-        patterns: ["org.junit.*:*"]
-      gradle-minor-patch:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-      gradle-security:
-        applies-to: "security-updates"
-        patterns: ["*"]
-
   - package-ecosystem: "devcontainers"
     directory: "/"
     schedule:

@@ -1,10 +1,13 @@
 # Dependency checks
 
-Dependabot checks GitHub Actions, Gradle and the dev container weekly. Review each
-update before merging. Minecraft, loader and mod API versions form a compatibility
-set. Maintain those pins in `stonecutter.properties.toml` and
-`tests/installation-pins.toml`. Leave automatic Gradle dependency submission
-off when using the submission job below.
+Dependabot checks GitHub Actions and the dev container weekly. Review each
+update before merging. Gradle plugins and test dependencies are updated
+manually alongside `.github/gradle/verification-metadata.xml` (automated
+Gradle PRs cannot update the checksum allowlist). Minecraft, loader and mod API
+versions form a compatibility set; maintain those pins in
+`stonecutter.properties.toml` and `tests/installation-pins.toml`. Keep
+Dependabot security updates off so GitHub does not attempt automated PRs against
+Mojang, loader or build-tool transitive libraries.
 
 ## What runs
 
@@ -13,13 +16,9 @@ off when using the submission job below.
   requires both reports for every declared target and checks the loader and
   mod coordinates against the Stonecutter pins. A development mod can raise
   the resolved Fabric Loader version above the one used by installation tests.
-  The job reports any such difference. Inspect the
-  `dependency-inventory` artifact for the snapshot.
-- On pushes to `main`, an isolated job submits that snapshot to the
-  [dependency graph](https://github.com/Lemon553311-dev/battlemusic/network/dependencies).
-  It has no checkout and runs no Gradle code. Keep Dependabot alerts and malware
-  alerts enabled in repository settings. Coverage depends on the package
-  coordinates and advisories GitHub knows about.
+  The job reports any such difference. Inspect the `dependency-inventory`
+  artifact to audit the resolved graph without submitting all 32
+  Minecraft/loader trees to GitHub's dependency graph.
 - PRs, including Dependabot PRs, run the full [test suite](../tests/README.md).
   Dependency review checks GitHub's dependency diff and separately queries
   reviewed and malware advisories for new Maven versions in the checksum diff.

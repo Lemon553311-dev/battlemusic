@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       collect_checksums:
-        description: Generate candidate checksums on clean runners for manual review. Disables publishing and dependency submission.
+        description: Generate candidate checksums on clean runners for manual review. Disables publishing.
         type: boolean
         default: false
       publish_test:
@@ -150,27 +150,6 @@ jobs:
           name: dependency-inventory
           path: build/dependency-report
           if-no-files-found: error
-
-  # No code checkout, Gradle execution or PR artifacts in the write-enabled job.
-  submission:
-    name: Submit Gradle dependencies
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: inventory
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: dependency-inventory
-          path: report
-      - name: Submit snapshots for all Minecraft versions and loaders
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" \
-            '.sha == $sha and .ref == $ref and (.manifests | length > 0)' report/snapshot.json > /dev/null
-          gh api "repos/$GITHUB_REPOSITORY/dependency-graph/snapshots" --input report/snapshot.json
 
   installed:
     name: Installed ${{ matrix.game }} (${{ matrix.loader }})
