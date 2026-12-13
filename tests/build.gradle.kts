@@ -39,7 +39,7 @@ dependencies {
 	testImplementation("org.junit.jupiter:junit-jupiter-api:5.10.5")
 	testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.5")
 	// Gradle's test workers need the launcher on the runtime classpath.
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.5")
+	testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
 }
 
 // CI consumes the same preprocessed source set as the target's compileJava.
