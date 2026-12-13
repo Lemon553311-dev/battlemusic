@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-build
         with:
@@ -37,7 +37,7 @@ jobs:
 
       - name: Restore Minecraft assets
         id: assets
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &asset-paths |
             ~/.gradle/caches/fabric-loom/assets
@@ -68,7 +68,7 @@ jobs:
         if: env.COLLECT_CHECKSUMS == 'true'
         run: python3 .github/scripts/gradle_checksums.py
       - name: Upload resolved dependencies
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependencies-client-${{ matrix.target }}
           if-no-files-found: error
@@ -78,14 +78,14 @@ jobs:
 
       - name: Save Minecraft assets
         if: github.ref == 'refs/heads/main' && steps.assets.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *asset-paths
           key: ${{ steps.assets.outputs.cache-primary-key }}
 
       - name: Upload scenario reports, state snapshots and logs
         if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: client-tests-${{ matrix.target }}
           if-no-files-found: error
