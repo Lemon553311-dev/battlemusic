@@ -278,6 +278,9 @@ final class ClientScenarios {
 
 		String cueFailure = "Warning cue splash image or sound could not be loaded.";
 		require(client.onClient(() -> client.notices(cueFailure).isEmpty()), "Empty cue files generated chat");
+		// Earlier command receipts and playback warnings can cover half the HUD.
+		// Keep both cue errors in history so their separate counts remain observable.
+		client.clearTestChat();
 		// Supply files after launch. A corrupt image must not suppress the sound.
 		Files.copy(root.resolve("Regular Battle/regular.ogg"), sound, StandardCopyOption.REPLACE_EXISTING);
 		Files.write(low, new byte[] {1, 2, 3});

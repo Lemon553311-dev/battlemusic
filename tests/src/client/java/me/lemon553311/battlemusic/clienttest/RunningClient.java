@@ -246,13 +246,20 @@ final class RunningClient {
 		return matching;
 	}
 
-	// Inspect Minecraft's actual local chat history, including each component's
-	// click event. The chat HUD moved under Gui.hud in 26.2.
-	List<Object> notices(String fragment) throws Exception {
+	// The chat HUD moved under Gui.hud in 26.2.
+	private Object chatHud() throws Exception {
 		Object gui = read(minecraft, "gui");
-		Object chat = call(screensOnGui ? read(gui, "hud") : gui, "getChat");
+		return call(screensOnGui ? read(gui, "hud") : gui, "getChat");
+	}
+
+	void clearTestChat() throws Exception {
+		onClient(() -> call(chatHud(), "clearMessages", new Class<?>[] {boolean.class}, false));
+	}
+
+	// Inspect Minecraft's actual local history, including each component's click event.
+	List<Object> notices(String fragment) throws Exception {
 		List<Object> found = new ArrayList<>();
-		for (Object line : (List<?>) read(chat, "allMessages")) {
+		for (Object line : (List<?>) read(chatHud(), "allMessages")) {
 			Object message;
 			try {
 				message = call(line, "content");
