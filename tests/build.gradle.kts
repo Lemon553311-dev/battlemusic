@@ -37,7 +37,7 @@ dependencies {
 	testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:$lwjglNatives")
 	testRuntimeOnly("org.lwjgl:lwjgl-stb:$lwjglVersion:$lwjglNatives")
 	testImplementation("org.junit.jupiter:junit-jupiter-api:5.10.5")
-	testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.5")
+	testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:6.1.3")
 	// Gradle's test workers need the launcher on the runtime classpath.
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.5")
 }
