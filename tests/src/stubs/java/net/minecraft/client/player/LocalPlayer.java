@@ -7,6 +7,7 @@ import net.minecraft.world.phys.AABB;
 /** Test stand-in: every client-visible damage/state field is settable. */
 public class LocalPlayer extends Player {
 	private float health = 20.0F;
+	private float absorption;
 	public int hurtTime = 0;
 	public float fallDistance = 0.0F;
 	private boolean onFire = false;
@@ -20,6 +21,14 @@ public class LocalPlayer extends Player {
 
 	public void setHealth(float health) {
 		this.health = health;
+	}
+
+	public float getAbsorptionAmount() {
+		return absorption;
+	}
+
+	public void setAbsorptionAmount(float absorption) {
+		this.absorption = absorption;
 	}
 
 	public boolean isDeadOrDying() {

@@ -63,6 +63,7 @@ public class BattleStateMachine {
 	private ClientLevel lastWorld;
 	private LocalPlayer lastPlayer;
 	private boolean battleActive;
+	private boolean wasEnabled;
 	private double graceSecondsLeft;
 	private boolean battleHeldByMobsOrBoss;
 	private double playerCombatSecondsLeft;
@@ -121,8 +122,14 @@ public class BattleStateMachine {
 		boolean paused = config.enabled && player != null && world != null && clientPaused;
 		regularChannel.setPaused(paused);
 		heavyChannel.setPaused(paused);
+		if (wasEnabled && !config.enabled) {
+			// A finished encounter can still own a fading voice and a resume point.
+			beginFadeOut(true);
+			bosses.clear();
+			playerWasDead = false;
+		}
+		wasEnabled = config.enabled;
 		if (!config.enabled || player == null || world == null) {
-			if (battleActive) beginFadeOut(true);
 			playerCombatSecondsLeft = 0.0;
 			playerCombatWasHot = false;
 			damage.clear();
@@ -440,8 +447,8 @@ public class BattleStateMachine {
 		return (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
 				&& (nanoTime.getAsLong() - resumeStampNanos) / 1_000_000_000.0 <= config.resumeWithinSeconds
 				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile)
-				&& (resumeSeekSeconds == null || (resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile))
-						&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion)));
+				&& (resumeSeekSeconds == null || resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile)))
+				&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion);
 	}
 
 	private void finishResumePoint() {
