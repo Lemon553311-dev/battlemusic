@@ -3,7 +3,7 @@
 ![Minecraft](https://img.shields.io/badge/Minecraft-1.16.5+-green)
 ![Minecraft](https://img.shields.io/badge/Minecraft-26.4-green)
 
-This mod plays your music files during mob/PVP battles.
+Mod that plays your music files during mob/PVP battles. Pretty cool stuff! 
 
 **Version support: Minecraft 1.16.5 - 26.4 (Fabric/Forge/NeoForge)**
 
