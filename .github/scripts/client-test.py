@@ -100,7 +100,7 @@ def installation_matrix():
         # Only the offline, isolated 1.16.4 game process needs the legacy JDK.
         if name == "1.16.4-forge":
             java = "8.0.312"
-        matrix.append(dict(game=name, target=target, loader=release, api=api, java=java))
+        matrix.append(dict(game=name, target=target, loader=release, api=api, java=java, sdl_egl=needs_egl(name)))
     return {"include": matrix}
 
 

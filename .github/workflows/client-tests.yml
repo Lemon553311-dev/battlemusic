@@ -54,11 +54,11 @@ jobs:
         env:
           SDL_EGL: ${{ matrix.sdl_egl }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth imagemagick libgl1-mesa-dri libflite1
+          packages=(xvfb xauth imagemagick libgl1-mesa-dri libflite1)
           if [[ "$SDL_EGL" == true ]]; then
-            sudo apt-get install -y libegl1 libegl-mesa0 mesa-vulkan-drivers
+            packages+=(libegl1 libegl-mesa0 mesa-vulkan-drivers)
           fi
+          bash .github/scripts/apt-install.sh "${packages[@]}"
 
       - name: Run Battle Music in Minecraft
         env:
