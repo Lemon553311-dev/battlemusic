@@ -39,11 +39,16 @@ jobs:
         id: assets
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: &asset-paths |
-            ~/.gradle/caches/fabric-loom/assets
-            ~/.gradle/caches/neoformruntime/assets
-          key: minecraft-assets-v2-${{ matrix.asset_cache }}
-          restore-keys: minecraft-client-assets-${{ matrix.target }}
+          path: ~/.gradle/caches/fabric-loom/assets
+          key: minecraft-assets-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.asset_cache }}
+          restore-keys: minecraft-assets-v2-fabric-loom-${{ matrix.asset_cache }}
+
+      - name: Link shared Minecraft assets for NeoFormRuntime
+        if: matrix.shared_neoform_assets
+        run: |
+          mkdir -p ~/.gradle/caches/fabric-loom/assets ~/.gradle/caches/neoformruntime
+          rm -rf ~/.gradle/caches/neoformruntime/assets
+          ln -s ../fabric-loom/assets ~/.gradle/caches/neoformruntime/assets
 
       - name: Install virtual display and software OpenGL
         env:
@@ -64,6 +69,16 @@ jobs:
           set -o pipefail
           python3 -u .github/scripts/client-test.py "$TARGET" 2>&1 | tee build/client-tests/runner.log
 
+      - name: Audit client logs and diagnostics
+        if: always()
+        run: |
+          python3 .github/scripts/log_audit.py client \
+            --target "${{ matrix.target }}" \
+            --path "build/client-tests/${{ matrix.target }}" \
+            --runner-log "build/client-tests/runner.log" \
+            --json-out "build/client-tests/log-audit-${{ matrix.target }}.json" \
+            --fail-on-unexpected
+
       - name: Record candidate Gradle checksums
         if: env.COLLECT_CHECKSUMS == 'true'
         run: python3 .github/scripts/gradle_checksums.py
@@ -77,10 +92,10 @@ jobs:
             build/checksums.json
 
       - name: Save Minecraft assets
-        if: github.ref == 'refs/heads/main' && steps.assets.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.save_assets && steps.assets.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *asset-paths
+          path: ~/.gradle/caches/fabric-loom/assets
           key: ${{ steps.assets.outputs.cache-primary-key }}
 
       - name: Upload scenario reports, state snapshots and logs
@@ -91,6 +106,7 @@ jobs:
           if-no-files-found: error
           path: |
             build/client-tests/runner.log
+            build/client-tests/log-audit-*.json
             build/client-tests/*/*/results.*
             build/client-tests/*/*/events.tsv
             build/client-tests/*/*/warning-render.png

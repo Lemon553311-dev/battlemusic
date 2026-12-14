@@ -67,13 +67,13 @@ def check_target(target, info, properties):
     required = {f'me.shedaniel.cloth:cloth-config-{loader}:{deps["cloth_config"]}'}
     if loader == "fabric":
         version = deps.get("fabric_loader", properties["deps"]["fabric_loader"])
-        # A development mod can raise the selected loader (e.g. 26.3).
-        # Report Gradle's actual result and retain the independent install pin.
         loaders = [key for key in info["resolved"] if key.startswith("net.fabricmc:fabric-loader:")]
         if not loaders:
             raise ValueError(f"Fabric loader absent for {target}")
-        if f"net.fabricmc:fabric-loader:{version}" not in loaders:
-            print(f"{target} requested loader {version}, resolved {loaders}")
+        expected_loader = f"net.fabricmc:fabric-loader:{version}"
+        if loaders != [expected_loader]:
+            raise ValueError(f"{target} requested loader {version}, resolved {loaders}")
+        required.add(expected_loader)
         required.add(f'net.fabricmc.fabric-api:fabric-api:{deps["fabric_api"]}')
     elif loader == "neoforge":
         required.add(f'net.neoforged:neoforge:{deps["neoforge"]}')

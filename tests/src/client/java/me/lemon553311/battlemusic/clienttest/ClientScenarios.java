@@ -228,6 +228,8 @@ final class ClientScenarios {
 		report.observe("live full-volume peak=" + regular.lastPeak());
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(regular);
+		client.verifyAllSettingsWidgets();
+		report.observe("verified all 9 Cloth Config tabs and widget entry types");
 	}
 
 	private Object activeWarning() throws Exception {
@@ -532,8 +534,12 @@ final class ClientScenarios {
 						&& recentDamage() == 7.0 && combatLeft() > 0);
 		report.observe(client.onClient(() -> "after hit: absorption=" + absorption() + " " + client.snapshot()));
 		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
+		require(client.onClient(() -> health() == (absorbed ? 20f : 13f) && recentDamage() == 7.0),
+				"Damage attribution changed while starting heavy PvP music");
 		awaitClosed(heavy);
-		require(client.onClient(() -> combatLeft() == 0.0 && recentDamage() == 7.0),
+		require(client.onClient(() -> combatLeft() == 0.0
+				&& (recentDamage() == 7.0 || recentDamage() == 0.0)
+				&& health() == (absorbed ? 20f : 13f)),
 				"PvP timeout or damage attribution changed after the hit");
 	}
 

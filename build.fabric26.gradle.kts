@@ -37,11 +37,18 @@ dependencies {
 	implementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
 
 	if (findProperty("deps.modmenu_from_modrinth") == "true") {
-		implementation("maven.modrinth:modmenu:${property("deps.modmenu")}")
+		implementation("maven.modrinth:modmenu:${property("deps.modmenu")}") {
+			exclude(group = "net.fabricmc", module = "fabric-loader")
+			exclude(group = "net.fabricmc.fabric-api")
+		}
 	} else {
-		implementation("com.terraformersmc:modmenu:${property("deps.modmenu")}")
+		implementation("com.terraformersmc:modmenu:${property("deps.modmenu")}") {
+			exclude(group = "net.fabricmc", module = "fabric-loader")
+			exclude(group = "net.fabricmc.fabric-api")
+		}
 	}
 	implementation("me.shedaniel.cloth:cloth-config-fabric:${property("deps.cloth_config")}") {
+		exclude(group = "net.fabricmc", module = "fabric-loader")
 		exclude(group = "net.fabricmc.fabric-api")
 	}
 }

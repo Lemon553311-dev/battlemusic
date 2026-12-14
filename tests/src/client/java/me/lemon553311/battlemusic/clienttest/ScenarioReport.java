@@ -26,7 +26,9 @@ final class ScenarioReport {
 	}
 
 	void check(String name, Scenario scenario) throws Exception {
-		System.out.println("[client-test] START " + name);
+		String startLine = "[client-test] START " + name;
+		System.out.println(startLine);
+		client.logInfo(startLine);
 		evidence.setLength(0);
 		long start = System.nanoTime();
 		boolean passed = false;
@@ -46,7 +48,9 @@ final class ScenarioReport {
 					+ evidence.toString().replaceAll("[\\t\\r\\n]", " ") + "\n";
 			Files.write(workspace.resolve("events.tsv"), row.getBytes(StandardCharsets.UTF_8),
 					StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-			System.out.print("[client-test] " + row);
+			String resultLine = "[client-test] " + row.trim();
+			System.out.println(resultLine);
+			client.logInfo(resultLine);
 		}
 	}
 

@@ -53,9 +53,16 @@ def client_matrix():
     jobs = []
     for target in targets():
         version, loader = target.rsplit("-", 1)
-        # The 26.x NeoForge targets use ModDevGradle, which has its own asset directory.
-        cache = "neoformruntime" if version.startswith("26.") and loader == "neoforge" else "fabric-loom"
-        jobs.append({"target": target, "asset_cache": f"{cache}-{version}", "sdl_egl": needs_egl(target)})
+        # Every Minecraft version in targets() has a Fabric target, which owns
+        # saving the shared asset cache; 26.x NeoForge links NeoFormRuntime assets
+        # to the same directory so identical assets are never stored twice.
+        jobs.append({
+            "target": target,
+            "asset_cache": version,
+            "save_assets": loader == "fabric",
+            "shared_neoform_assets": version.startswith("26.") and loader == "neoforge",
+            "sdl_egl": needs_egl(target),
+        })
     return {"include": jobs}
 
 
@@ -205,6 +212,10 @@ def run_client(target):
         raise
     if not report(target, workspace):
         raise RuntimeError(f"Incomplete or failed scenario results in {workspace}")
+    import log_audit
+    audit = log_audit.audit_client_dir(target, workspace)
+    if not audit.ok:
+        raise RuntimeError(log_audit.render_markdown_summary([audit]))
 
 
 def report(target, workspace, error=""):

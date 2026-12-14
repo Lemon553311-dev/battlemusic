@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup-build
+        id: setup
         with:
           target: ${{ matrix.target }}
           save-cache: 'true'
@@ -74,6 +75,22 @@ jobs:
         run: bash .github/scripts/gradle-with-retry.sh ":${{ matrix.target }}:buildAndCollect" :tests:test "-PtestTarget=${{ matrix.target }}" --configure-on-demand --no-daemon
         env:
           MOD_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+
+      - name: Prepare Gradle target dependency overlay
+        id: target-overlay
+        if: env.COLLECT_CHECKSUMS != 'true' && github.ref == 'refs/heads/main' && steps.setup.outputs.save-base != 'true' && steps.setup.outputs.target-cache-hit != 'true'
+        run: |
+          python3 .github/scripts/cache_overlay.py prepare \
+            --root ~/.gradle/caches/modules-2/files-2.1 \
+            --base-list "${{ steps.setup.outputs.base-manifest }}" \
+            --out ~/.gradle/caches/target-overlay
+
+      - name: Save Gradle target dependency overlay
+        if: env.COLLECT_CHECKSUMS != 'true' && github.ref == 'refs/heads/main' && steps.setup.outputs.save-base != 'true' && steps.setup.outputs.target-cache-hit != 'true' && steps.target-overlay.outputs.nonempty == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/target-overlay
+          key: ${{ steps.setup.outputs.target-primary-key }}
 
       - name: Record candidate Gradle checksums
         if: env.COLLECT_CHECKSUMS == 'true'
@@ -166,12 +183,12 @@ jobs:
         with:
           name: battlemusic-jars-${{ matrix.target }}
           path: release
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: ./.github/actions/setup-jdk
         id: game-java
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: ./.github/actions/setup-jdk
         with:
           distribution: temurin
           java-version: '25'
@@ -189,16 +206,45 @@ jobs:
           LOADER_VERSION: ${{ matrix.loader }}
           API_VERSION: ${{ matrix.api }}
         run: python3 -u .github/scripts/installed-test.py "$GAME" "$LOADER_VERSION" "$API_VERSION" release/*.jar
+      - name: Audit installed smoke test logs
+        if: always()
+        run: |
+          python3 .github/scripts/log_audit.py installed \
+            --target "${{ matrix.game }}-${{ matrix.loader }}" \
+            --path "build/installed-tests/${{ matrix.game }}" \
+            --json-out "build/installed-tests/${{ matrix.game }}/log-audit.json" \
+            --fail-on-critical-only
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: installed-${{ matrix.game }}-${{ matrix.loader }}
           path: |
+            build/installed-tests/*/log-audit.json
             build/installed-tests/*/*/launch.log
             build/installed-tests/*/*/passed.txt
             build/installed-tests/*/*/run/logs/
             build/installed-tests/*/*/run/crash-reports/
             build/installed-tests/*/*/run/config/battlemusic.json
+
+  summary:
+    name: Runtime & diagnostic summary
+    needs: [build, client-tests, verification, installed, inventory]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: client-tests-*
+          path: audit-artifacts/client
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          pattern: installed-*
+          path: audit-artifacts/installed
+      - name: Write workflow runtime & diagnostic summary
+        run: python3 .github/scripts/log_audit.py summarize --glob-root audit-artifacts
 
   # Reuse the exact jars built by the successful matrix jobs.
   publish:

@@ -358,9 +358,13 @@ final class RunningClient {
 
 	void saveToggle(String label, boolean oldValue, boolean newValue) throws Exception {
 		Object settings = onClient(() -> editToggle(label, oldValue, newValue));
+		awaitSaveAndDone(settings, "an enabled Save and Done button after editing " + label);
+	}
+
+	private void awaitSaveAndDone(Object settings, String description) throws Exception {
 		// Cloth computes the button label and enabled state during rendering. Let it
 		// render on the game thread before trying to save the edited setting.
-		await("an enabled Save and Done button after editing " + label, 10, () -> {
+		await(description, 10, () -> {
 			if (screen() != settings) return false;
 			Class<?> buttonType = type("net.minecraft.client.gui.components.Button");
 			Method translate = type("net.minecraft.client.resources.language.I18n")
@@ -375,6 +379,96 @@ final class RunningClient {
 			}
 			return false;
 		});
+	}
+
+	void verifyAllSettingsWidgets() throws Exception {
+		Object initialPool = onClient(() -> read(config(), "playerCombatMusicPool"));
+		Object cycledPool = onClient(() -> inspectWidgetsAndCyclePool(null));
+		int tabCount = onClient(() -> ((Map<?, ?>) call(screen(), "getCategorizedEntries")).size());
+		for (int i = 0; i < tabCount; i++) {
+			final int idx = i;
+			long before = onClient(this::ticks);
+			onClient(() -> {
+				field(screen(), "selectedCategoryIndex").setInt(screen(), idx);
+				return null;
+			});
+			await("render settings tab " + idx, 5, () -> ticks() > before);
+		}
+		awaitSaveAndDone(onClient(this::screen), "Save and Done after cycling PvP music pool");
+		onClient(() -> {
+			require(cycledPool.equals(read(savedConfig(), "playerCombatMusicPool")),
+					"Cycled EnumSelector playerCombatMusicPool did not persist");
+			return null;
+		});
+
+		Object restoreScreen = onClient(() -> inspectWidgetsAndCyclePool(initialPool));
+		awaitSaveAndDone(restoreScreen, "Save and Done after restoring PvP music pool");
+		onClient(() -> {
+			require(initialPool.equals(read(savedConfig(), "playerCombatMusicPool")),
+					"Restored EnumSelector playerCombatMusicPool did not persist");
+			return null;
+		});
+	}
+
+	private Object inspectWidgetsAndCyclePool(Object targetPool) throws Exception {
+		Class<?> factory = type("me.lemon553311.battlemusic.config.ClothConfigScreen");
+		Object screen = invoke(factory.getMethod("build", screenClass), null, (Object) null);
+		setScreen(screen);
+
+		Map<?, ?> categories = (Map<?, ?>) call(screen, "getCategorizedEntries");
+		List<String> expectedTabs = new ArrayList<>(Arrays.asList(
+				"General", "Songs", "Warning cues", "Detection", "Heavy Battle",
+				"PvP Combat", "Bosses", "Fades & Timing", "Battle Resume"));
+		Map<String, Object> entries = new java.util.HashMap<>();
+		for (Map.Entry<?, ?> category : categories.entrySet()) {
+			String tabName = (String) call(category.getKey(), "getString");
+			expectedTabs.remove(tabName);
+			for (Object entry : (List<?>) category.getValue()) {
+				String entryLabel = (String) call(call(entry, "getFieldName"), "getString");
+				entries.put(entryLabel, entry);
+			}
+		}
+		require(expectedTabs.isEmpty(), "Missing settings categories: " + expectedTabs);
+		checkWarningTab(categories);
+
+		require(Boolean.TRUE.equals(call(entries.get("Enabled"), "getValue")), "Expected Enabled toggle = true");
+		require(Integer.valueOf(100).equals(call(entries.get("Regular Battle folder volume"), "getValue")),
+				"Expected IntSlider Regular Battle folder volume = 100");
+		require(call(entries.get("Fade-out duration (seconds)"), "getValue") instanceof Double,
+				"Expected DoubleListEntry for Fade-out duration (seconds)");
+		Object bossIds = call(entries.get("Extra boss entity IDs"), "getValue");
+		require(bossIds instanceof List && ((List<?>) bossIds).contains("cow"),
+				"Expected StringListListEntry Extra boss entity IDs to contain cow");
+
+		Object regularSub = entries.get("\u266A regular.ogg");
+		require(regularSub != null, "Missing SubCategoryListEntry for regular.ogg");
+		call(regularSub, "setExpanded", new Class<?>[] {boolean.class}, true);
+		List<?> subChildren = (List<?>) call(regularSub, "getValue");
+		Map<String, Object> subEntries = new java.util.HashMap<>();
+		for (Object child : subChildren) {
+			subEntries.put((String) call(call(child, "getFieldName"), "getString"), child);
+		}
+		require(Integer.valueOf(100).equals(call(subEntries.get("Volume"), "getValue")),
+				"Expected sub-category Volume IntSlider = 100");
+		require(call(subEntries.get("Start at (seconds)"), "getValue") instanceof Double,
+				"Expected sub-category DoubleListEntry Start at (seconds)");
+		require("0.5".equals(call(subEntries.get("Heavy starts at (seconds)"), "getValue")),
+				"Expected sub-category StringListEntry Heavy starts at (seconds) = 0.5");
+		require(Integer.valueOf(50).equals(call(subEntries.get("Frequency"), "getValue")),
+				"Expected sub-category Frequency IntSlider = 50");
+
+		Object poolEntry = entries.get("PvP music pool");
+		require(poolEntry != null, "Missing EnumSelector entry PvP music pool");
+		Object beforePool = call(poolEntry, "getValue");
+		Object poolButton = read(poolEntry, "buttonWidget");
+		for (int attempt = 0; attempt < 6; attempt++) {
+			press(poolButton);
+			Object currentPool = call(poolEntry, "getValue");
+			if (targetPool == null ? !currentPool.equals(beforePool) : targetPool.equals(currentPool)) {
+				return targetPool == null ? currentPool : screen;
+			}
+		}
+		throw new AssertionError("Failed to cycle PvP music pool EnumSelector widget");
 	}
 
 	private Object editToggle(String label, boolean oldValue, boolean newValue) throws Exception {
@@ -447,6 +541,16 @@ final class RunningClient {
 
 	Object savedConfig() throws Exception {
 		return invoke(config().getClass().getMethod("load"), null);
+	}
+
+	void logInfo(String message) {
+		try {
+			Field field = mod.getField("LOGGER");
+			Object logger = field.get(null);
+			field.getType().getMethod("info", String.class).invoke(logger, message);
+		} catch (Exception ignored) {
+			// Best-effort marker forwarding so Forge/NeoForge latest.log mirrors stdout scenario markers.
+		}
 	}
 
 	private Class<?> type(String name) throws ClassNotFoundException {

@@ -51,6 +51,17 @@ if (providers.gradleProperty("battleMusicClientTest").isPresent) {
 	apply(from = rootProject.file("gradle/client-tests.gradle"))
 }
 
+val mcVersionParts: List<Int> = mcVersion.split(".").map { it.toIntOrNull() ?: 0 }
+fun mcAtLeast(minVersion: String): Boolean {
+	val target = minVersion.split(".").map { it.toIntOrNull() ?: 0 }
+	for (i in 0 until maxOf(mcVersionParts.size, target.size)) {
+		val a = mcVersionParts.getOrElse(i) { 0 }
+		val b = target.getOrElse(i) { 0 }
+		if (a != b) return a > b
+	}
+	return true
+}
+
 tasks {
 	processResources {
 		val props = mapOf(
@@ -60,6 +71,7 @@ tasks {
 			"loader_range" to (project.findProperty("mod.loader_range") ?: ""),
 			"mc_range_maven" to (project.findProperty("mod.mc_range_maven") ?: ""),
 			"client_side_only_line" to (project.findProperty("mod.client_side_only_line") ?: "clientSideOnly=true"),
+			"mod_logo_entry" to (if (mcAtLeast("26.3")) "iconFile=\"battlemusic_icon.png\"" else "logoFile=\"battlemusic_icon.png\""),
 		)
 		props.forEach { (key, value) -> inputs.property(key, value) }
 		filesMatching("META-INF/neoforge.mods.toml") { expand(props) }

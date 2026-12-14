@@ -1,0 +1,66 @@
+name: Setup verified JDK
+description: Install a modern signature-verified Temurin JDK or a pinned SHA-256-verified legacy Temurin JDK
+inputs:
+  distribution:
+    description: JDK distribution name
+    required: false
+    default: temurin
+  java-version:
+    description: Requested Java version or pinned legacy release
+    required: true
+outputs:
+  path:
+    description: Path to the configured JDK installation
+    value: ${{ steps.setup-legacy.outputs.path || steps.setup-signed.outputs.path }}
+  version:
+    description: Configured Java version
+    value: ${{ steps.setup-legacy.outputs.version || steps.setup-signed.outputs.version }}
+  distribution:
+    description: Configured JDK distribution
+    value: ${{ steps.setup-legacy.outputs.distribution || steps.setup-signed.outputs.distribution }}
+runs:
+  using: composite
+  steps:
+    - name: Resolve JDK verification policy
+      id: classify
+      shell: bash
+      run: |
+        python3 "${{ github.action_path }}/../../scripts/verify_jdk.py" resolve \
+          --distribution "${{ inputs.distribution }}" \
+          --version "${{ inputs.java-version }}" \
+          --os "${{ runner.os }}" \
+          --arch "${{ runner.arch }}" \
+          --github-output "$GITHUB_OUTPUT"
+
+    - name: Download and verify legacy JDK archive
+      id: download-legacy
+      if: steps.classify.outputs.mode == 'pinned-checksum'
+      shell: bash
+      run: |
+        python3 "${{ github.action_path }}/../../scripts/verify_jdk.py" download \
+          --distribution "${{ inputs.distribution }}" \
+          --version "${{ steps.classify.outputs.resolved-version }}" \
+          --os "${{ runner.os }}" \
+          --arch "${{ runner.arch }}" \
+          --dest "${{ runner.temp }}/verified-jdks" \
+          --github-output "$GITHUB_OUTPUT"
+
+    - name: Install verified legacy JDK archive
+      id: setup-legacy
+      if: steps.classify.outputs.mode == 'pinned-checksum'
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: jdkfile
+        java-version: ${{ steps.classify.outputs.resolved-version }}
+        architecture: ${{ steps.classify.outputs.setup-java-arch }}
+        jdk-file: ${{ steps.download-legacy.outputs.jdk-file }}
+
+    - name: Install signature-verified JDK
+      id: setup-signed
+      if: steps.classify.outputs.mode == 'gpg-signature'
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: ${{ inputs.distribution }}
+        java-version: ${{ steps.classify.outputs.resolved-version }}
+        architecture: ${{ steps.classify.outputs.setup-java-arch }}
+        verify-signature: 'true'
