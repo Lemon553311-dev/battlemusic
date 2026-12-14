@@ -148,6 +148,14 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "Headless runner lacks physical ALSA/RTKit services",
     ),
     (
+        "headless-openal-stop",
+        re.compile(
+            r"\[Sound engine/ERROR\] \((?:Minecraft|com\.mojang\.blaze3d\.audio\.OpenAlUtil)\) "
+            r"Stop: Invalid name parameter\."
+        ),
+        "Vanilla SoundEngine OpenAL channel stop race under headless null audio driver",
+    ),
+    (
         "forge-default-config-init",
         re.compile(
             r"\(ForgeConfigSpec\) (?:Configuration file .* is not correct\. Correcting"
@@ -278,9 +286,26 @@ def scan_log_lines(
     scenario = "<init>"
     in_expected_stack_scenario: str | None = None
     in_expected_ci_stack = False
+    in_rendered_audit_block = False
 
     for idx, raw in enumerate(lines, start=1):
         text = _strip_prefix(raw)
+        if source_name == "runner.log":
+            if text in ("## CI Runtime & Diagnostic Audit", "RuntimeError: ## CI Runtime & Diagnostic Audit"):
+                in_rendered_audit_block = True
+                continue
+            if in_rendered_audit_block:
+                if (
+                    not text
+                    or text.startswith(("|", "#", "- ", "##["))
+                ):
+                    if text.startswith("##["):
+                        in_rendered_audit_block = False
+                    else:
+                        continue
+                else:
+                    in_rendered_audit_block = False
+
         start_match = SCENARIO_START_RE.search(text)
         if start_match:
             scenario = start_match.group(1)
@@ -381,7 +406,14 @@ def scan_log_lines(
                 in_expected_ci_stack = True
                 break
         if not matched_ci and in_expected_ci_stack and (
-            _is_stack_line_for_expected_error(text) or "EOFException" in text or "MinecraftClientHttpException" in text or "InvalidCredentialsException" in text or "SignedJWT" in text or "BackendCreationException" in text
+            _is_stack_line_for_expected_error(text)
+            or "EOFException" in text
+            or "MinecraftClientHttpException" in text
+            or "InvalidCredentialsException" in text
+            or "AuthenticationException" in text
+            or "CompletionException" in text
+            or "SignedJWT" in text
+            or "BackendCreationException" in text
         ):
             matched_ci = True
         if matched_ci:

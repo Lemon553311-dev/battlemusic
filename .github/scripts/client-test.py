@@ -2,6 +2,7 @@
 """Prepare and run one real Minecraft client against its matching vanilla server."""
 
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import traceback
 from xml.etree import ElementTree as ET
@@ -180,20 +182,39 @@ def write_summary(summary):
 
 
 def get_json(url):
-    with urlopen(url, timeout=60) as response:
-        return json.load(response)
+    for attempt in range(3):
+        try:
+            with urlopen(url, timeout=60) as response:
+                return json.load(response)
+        except (OSError, http.client.HTTPException, json.JSONDecodeError):
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
 
 
 def download_server(version, destination):
     entry = next(entry for entry in get_json(MANIFEST)["versions"] if entry["id"] == version)
     artifact = get_json(entry["url"])["downloads"]["server"]
-    digest = hashlib.sha1()
-    with urlopen(artifact["url"], timeout=90) as response, destination.open("wb") as file:
-        while chunk := response.read(1024 * 1024):
-            digest.update(chunk)
-            file.write(chunk)
-    if digest.hexdigest() != artifact["sha1"]:
-        raise RuntimeError(f"Minecraft {version} server download failed its SHA-1 check")
+    partial = destination.with_name(f".{destination.name}.part.{os.getpid()}")
+    for attempt in range(3):
+        digest = hashlib.sha1()
+        try:
+            with urlopen(artifact["url"], timeout=90) as response, partial.open("wb") as file:
+                while chunk := response.read(1024 * 1024):
+                    digest.update(chunk)
+                    file.write(chunk)
+            if digest.hexdigest() != artifact["sha1"]:
+                raise RuntimeError(f"Minecraft {version} server download failed its SHA-1 check")
+            partial.replace(destination)
+            return
+        except (OSError, http.client.HTTPException):
+            partial.unlink(missing_ok=True)
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
 
 
 def run_client(target):

@@ -180,6 +180,45 @@ class LogAuditTests(unittest.TestCase):
         self.assertFalse(crit.ok)
         self.assertEqual([f.rule for f in crit.unexpected_errors], ["gradle-verification-failure"])
 
+    def test_headless_openal_stop_is_allowlisted_but_other_sound_errors_fail(self):
+        ok_lines = [
+            "[client-test] START seek-and-disconnect",
+            "[19:18:04] [Sound engine/ERROR] (Minecraft) Stop: Invalid name parameter.",
+            "[19:18:04] [Sound engine/ERROR] (com.mojang.blaze3d.audio.OpenAlUtil) Stop: Invalid name parameter.",
+            "[client-test] seek-and-disconnect\tPASS\t500\tok",
+        ]
+        ok_report = log_audit.AuditReport(target="1.16.5-forge", kind="client")
+        log_audit.scan_log_lines(ok_lines, "latest.log", ok_report, is_client_test=True)
+        self.assertTrue(ok_report.ok)
+        self.assertEqual([f.rule for f in ok_report.ci_environment_limitations], ["headless-openal-stop", "headless-openal-stop"])
+
+        bad_lines = [
+            "[19:18:04] [Sound engine/ERROR] (Minecraft) Fatal OpenAL device failure",
+        ]
+        bad_report = log_audit.AuditReport(target="1.16.5-forge", kind="client")
+        log_audit.scan_log_lines(bad_lines, "latest.log", bad_report, is_client_test=True)
+        self.assertFalse(bad_report.ok)
+        self.assertEqual([f.rule for f in bad_report.unexpected_errors], ["unclassified-runtime-error"])
+
+    def test_runner_log_skips_rendered_audit_summary_block(self):
+        lines = [
+            "[19:18:04] [Sound engine/ERROR] (Minecraft) Fatal audio failure",
+            "RuntimeError: ## CI Runtime & Diagnostic Audit",
+            "",
+            "| Target | Type | Unexpected Errors |",
+            "| --- | --- | ---: |",
+            "| `1.16.5-forge` | `client` | 1 |",
+            "",
+            "### Unexpected Runtime Errors (Fail CI)",
+            "",
+            "- `1.16.5-forge` (`unclassified-runtime-error` in `client/logs/latest.log:10`, scenario `pvp`): `[19:18:04] [Sound engine/ERROR] (Minecraft) Fatal audio failure`",
+        ]
+        report = log_audit.AuditReport(target="1.16.5-forge", kind="client")
+        log_audit.scan_log_lines(lines, "runner.log", report, is_client_test=True)
+        self.assertFalse(report.ok)
+        self.assertEqual(len(report.unexpected_errors), 1)
+        self.assertEqual(report.unexpected_errors[0].line_no, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

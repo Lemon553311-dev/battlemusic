@@ -13,9 +13,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import http.client
 import os
 import shutil
 import sys
+import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -234,16 +236,23 @@ def download_and_verify(
             raise
 
     partial = dest_dir / f".{spec.filename}.part.{os.getpid()}"
-    try:
-        req = urllib.request.Request(spec.url, headers={"User-Agent": "battlemusic-ci-jdk-verify/1.0"})
-        with urlopen(req, timeout=120) as resp, partial.open("wb") as out:
-            shutil.copyfileobj(resp, out, length=1024 * 1024)
-        verify_sha256(partial, spec.sha256)
-        partial.replace(target)
-        return target
-    except Exception:
-        partial.unlink(missing_ok=True)
-        raise
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(spec.url, headers={"User-Agent": "battlemusic-ci-jdk-verify/1.0"})
+            with urlopen(req, timeout=120) as resp, partial.open("wb") as out:
+                shutil.copyfileobj(resp, out, length=1024 * 1024)
+            verify_sha256(partial, spec.sha256)
+            partial.replace(target)
+            return target
+        except (OSError, http.client.HTTPException):
+            partial.unlink(missing_ok=True)
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
+        except Exception:
+            partial.unlink(missing_ok=True)
+            raise
+    raise RuntimeError(f"Unreachable retry failure downloading {spec.filename}")
 
 
 def write_github_outputs(output_path: Path | None, values: dict[str, str]) -> None:

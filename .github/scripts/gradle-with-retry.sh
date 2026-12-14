@@ -17,12 +17,8 @@ run_gradle_build() {
 
 ensure_verified_specialsource() {
   case "$*" in
-    *1.16.5-forge*|*dependency*) ;;
-    *)
-      if [[ "${RECORD_DEPENDENCIES:-}" != true ]]; then
-        return 0
-      fi
-      ;;
+    *1.16.5-forge*) ;;
+    *) return 0 ;;
   esac
   local gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
   local dest="$gradle_home/caches/fabric-loom/1.16.5/mcp/1.16.5-20210115.111550/downloads/c04fc0ecd95bb6116f531b22"
@@ -73,13 +69,22 @@ for delay in 10 30; do
     exit "$build_status"
   fi
 
+  # Never retry once the Minecraft client test agent has started executing scenarios.
+  if grep -Fq '[client-test] START ' "$build_log"; then
+    exit "$build_status"
+  fi
+
   if ! grep -Eq \
     -e '^Plugin \[id: .* was not found' \
     -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
     -e '^[[:space:]>]*Could not (download |get resource |GET |HEAD )' \
+    -e 'Received status code (429|5[0-9]{2})' \
     -e 'HTTP response code: (429|5[0-9]{2})' \
     -e 'net\.fabricmc\.loom\.util\.download\.DownloadException: Failed to download' \
-    -e '^Exception in thread "main" java\.net\.(SocketException: Connection reset|SocketTimeoutException:)' \
+    -e 'org\.gradle\.api\.resources\.ResourceException' \
+    -e 'java\.net\.(SocketException|SocketTimeoutException|ConnectException|UnknownHostException)' \
+    -e 'javax\.net\.ssl\.SSLException' \
+    -e 'Premature end of Content-Length' \
     "$build_log"; then
     exit "$build_status"
   fi
@@ -89,7 +94,7 @@ for delay in 10 30; do
     refresh=(--refresh-dependencies)
   fi
   wait_seconds="$delay"
-  if grep -Fq 'HTTP response code: 429' "$build_log" && (( wait_seconds < 65 )); then
+  if grep -Eq '(HTTP response code|Received status code):? 429' "$build_log" && (( wait_seconds < 65 )); then
     wait_seconds=65
   fi
   echo "::warning::Gradle dependency or asset download failed. Retrying in $wait_seconds seconds."

@@ -2,6 +2,7 @@
 """Check the collected jar in a stock client, with only required dependencies."""
 import argparse
 import hashlib
+import http.client
 from io import BytesIO
 import json
 import os
@@ -115,10 +116,34 @@ def install_api(mods, api):
                 print(f"Verified {name} with {len(metadata['jars'])} nested modules", flush=True)
             (mods / name).write_bytes(contents)
             return
-        except OSError:
+        except (OSError, http.client.HTTPException):
             if attempt == 2:
                 raise
             time.sleep(5 * (attempt + 1))
+
+
+TRANSIENT_LAUNCHER_ERROR_RE = re.compile(
+    r"(?:"
+    r"HTTP response code: (?:429|5\d\d)"
+    r"|Server returned HTTP response code: (?:429|5\d\d)"
+    r"|status code (?:429|5\d\d)"
+    r"|java\.net\.(?:SocketException|SocketTimeoutException|ConnectException|UnknownHostException)"
+    r"|javax\.net\.ssl\.SSLException"
+    r"|Failed to download"
+    r")"
+)
+
+
+def _is_transient_launcher_failure(log: Path, game_dir: Path) -> bool:
+    if any((game_dir / "crash-reports").glob("*")):
+        return False
+    latest = game_dir / "logs" / "latest.log"
+    if latest.is_file() and "Battle Music" in latest.read_text(errors="replace"):
+        return False
+    text = log.read_text(errors="replace") if log.is_file() else ""
+    if "Battle Music" in text or "BattleMusicClient" in text:
+        return False
+    return bool(TRANSIENT_LAUNCHER_ERROR_RE.search(text))
 
 
 def build_agent(workspace):
@@ -168,8 +193,16 @@ def run(target, pin, api, jar):
     ]
     log = workspace / "launch.log"
     marker = workspace / "passed.txt"
-    with log.open("wb") as stream:
-        result = subprocess.run(command, cwd=workspace, env=env, stdout=stream, stderr=subprocess.STDOUT)
+    for attempt in range(2):
+        with log.open("wb") as stream:
+            result = subprocess.run(command, cwd=workspace, env=env, stdout=stream, stderr=subprocess.STDOUT)
+        if result.returncode == 0 and marker.is_file():
+            break
+        if attempt == 0 and _is_transient_launcher_failure(log, game):
+            print(f"::warning::HeadlessMC download failed before mod startup for {target}; retrying in 10s.", flush=True)
+            time.sleep(10)
+            continue
+        break
     if result.returncode or not marker.is_file():
         print("\n".join(log.read_text(errors="replace").splitlines()[-100:]))
         raise RuntimeError(f"{target} failed packaged client startup (exit {result.returncode}), see {log}")

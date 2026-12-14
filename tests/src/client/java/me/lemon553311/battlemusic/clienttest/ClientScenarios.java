@@ -559,6 +559,7 @@ final class ClientScenarios {
 		client.await("the death screen hold", 10, () -> (Boolean) read(client.state(), "playerWasDead"));
 		require(regular.isOpen(), "Death stopped music before the hold");
 		server.command("kill @e[type=minecraft:creeper]");
+		client.await("the creepers to disappear before respawn", 15, () -> client.livingEntities("Creeper").isEmpty());
 		client.onClient(() -> call(previous, "respawn"));
 		client.await("new player after respawn", 15, () -> client.player() != null
 				&& client.player() != previous && health() > 0);

@@ -84,6 +84,32 @@ class VerifyJdkTests(unittest.TestCase):
                         urlopen=lambda req, timeout=120: FakeResponse(b"tampered-bytes"),
                     )
                 self.assertEqual(list(dest.iterdir()), [])
+
+            attempts = {"count": 0}
+
+            def flaky_urlopen(req, timeout=120):
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    raise OSError("transient connection reset")
+                return FakeResponse(payload)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "jdks"
+                orig_sleep = verify_jdk.time.sleep
+                verify_jdk.time.sleep = lambda _s: None
+                try:
+                    out = verify_jdk.download_and_verify(
+                        "temurin",
+                        "16.0.2+7",
+                        "Linux",
+                        "X64",
+                        dest,
+                        urlopen=flaky_urlopen,
+                    )
+                finally:
+                    verify_jdk.time.sleep = orig_sleep
+                self.assertEqual(attempts["count"], 2)
+                self.assertEqual(out.read_bytes(), payload)
         finally:
             verify_jdk.LEGACY_JDKS[key] = orig
 

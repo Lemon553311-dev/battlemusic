@@ -57,7 +57,7 @@ jobs:
     name: Build and unit-test ${{ matrix.target }}
     strategy: &targets
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 8
       matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ubuntu-latest
     steps:
@@ -189,6 +189,7 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
       - uses: ./.github/actions/setup-jdk
+        if: format('{0}', matrix.java) != '25'
         with:
           distribution: temurin
           java-version: '25'
