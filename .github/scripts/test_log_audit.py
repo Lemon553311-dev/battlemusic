@@ -219,6 +219,34 @@ class LogAuditTests(unittest.TestCase):
         self.assertEqual(len(report.unexpected_errors), 1)
         self.assertEqual(report.unexpected_errors[0].line_no, 1)
 
+    def test_offline_profile_properties_html_503_is_allowlisted_while_standalone_json_fails(self):
+        html_lines = [
+            "[20:34:59] [Download-1/WARN] (Minecraft) Couldn't look up profile properties for c0f25d98-743c-364e-a2cd-82567612d750",
+            "com.mojang.authlib.exceptions.MinecraftClientException: Failed to read value <!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN'>",
+            "<html xmlns='http://www.w3.org/1999/xhtml'>",
+            "<head><title>Service unavailable</title></head>",
+            "<body>Service unavailable</body>",
+            "</html>",
+            "",
+            "\tat knot/com.mojang.authlib.minecraft.client.ObjectMapper.readValue(ObjectMapper.java:32)",
+            "Caused by: com.google.gson.JsonSyntaxException: java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING at line 1 column 1 path $",
+            "\tat knot/com.google.gson.Gson.fromJson(Gson.java:1227)",
+            "\t... 9 more",
+            "[20:35:00] [Render thread/INFO] (Minecraft) Backend library: LWJGL version 3.3.3-snapshot",
+        ]
+        ok_report = log_audit.AuditReport(target="1.21.1-fabric", kind="client")
+        log_audit.scan_log_lines(html_lines, "latest.log", ok_report, is_client_test=True)
+        self.assertTrue(ok_report.ok)
+        self.assertEqual([f.rule for f in ok_report.ci_environment_limitations], ["offline-realms"])
+
+        standalone_json_error = [
+            "Caused by: com.google.gson.JsonSyntaxException: java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING",
+        ]
+        bad_report = log_audit.AuditReport(target="1.21.1-fabric", kind="client")
+        log_audit.scan_log_lines(standalone_json_error, "latest.log", bad_report, is_client_test=True)
+        self.assertFalse(bad_report.ok)
+        self.assertEqual([f.rule for f in bad_report.unexpected_errors], ["unclassified-runtime-error"])
+
 
 if __name__ == "__main__":
     unittest.main()

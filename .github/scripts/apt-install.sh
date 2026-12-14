@@ -30,7 +30,7 @@ fi
 downloaded=false
 for attempt in 1 2 3; do
   update_cmd=(sudo timeout --kill-after=10 60 env DEBIAN_FRONTEND=noninteractive apt-get update "${apt_opts[@]}")
-  download_cmd=(sudo timeout --kill-after=10 120 env DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only "${apt_opts[@]}")
+  download_cmd=(sudo timeout --kill-after=10 180 env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --download-only "${apt_opts[@]}")
   if [[ "$use_ubuntu_only" == true ]]; then
     update_cmd+=("${source_opts[@]}")
     download_cmd+=("${source_opts[@]}")
@@ -62,4 +62,4 @@ if [[ "$downloaded" != true ]]; then
   exit 1
 fi
 
-sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-download "$@"
+sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-download "$@"

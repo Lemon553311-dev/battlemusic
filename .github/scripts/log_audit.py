@@ -119,6 +119,7 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"|Failed to fetch Realms feature flags"
             r"|Realms Notification Availability checker"
             r"|Couldn't connect to realms"
+            r"|Couldn't look up profile properties for "
             r"|Failed to verify authentication"
             r"|Failed to fetch user properties)"
         ),
@@ -286,6 +287,8 @@ def scan_log_lines(
     scenario = "<init>"
     in_expected_stack_scenario: str | None = None
     in_expected_ci_stack = False
+    in_expected_ci_html = False
+    expect_post_html_blank = False
     in_rendered_audit_block = False
 
     for idx, raw in enumerate(lines, start=1):
@@ -311,11 +314,15 @@ def scan_log_lines(
             scenario = start_match.group(1)
             in_expected_stack_scenario = None
             in_expected_ci_stack = False
+            in_expected_ci_html = False
+            expect_post_html_blank = False
         end_match = SCENARIO_END_RE.search(text)
         if end_match and end_match.group(2) == "PASS":
             scenario = "<post>"
             in_expected_stack_scenario = None
             in_expected_ci_stack = False
+            in_expected_ci_html = False
+            expect_post_html_blank = False
 
         # When gradle-with-retry.sh catches a transient download/asset error and retries,
         # clear earlier non-critical runner.log errors from the failed attempt while
@@ -340,6 +347,8 @@ def scan_log_lines(
                 )
             )
             in_expected_ci_stack = False
+            in_expected_ci_html = False
+            expect_post_html_blank = False
             in_expected_stack_scenario = None
             continue
 
@@ -355,6 +364,8 @@ def scan_log_lines(
         if critical_hit:
             in_expected_stack_scenario = None
             in_expected_ci_stack = False
+            in_expected_ci_html = False
+            expect_post_html_blank = False
             continue
 
         # 2. Check intentional failure injections (ONLY inside matching client scenario).
@@ -385,6 +396,8 @@ def scan_log_lines(
                 break
         if matched_upstream:
             in_expected_ci_stack = False
+            in_expected_ci_html = False
+            expect_post_html_blank = False
             continue
 
         # 4. Harmless CI runner limitations (including X11 cursor GL ERROR blocks).
@@ -404,21 +417,43 @@ def scan_log_lines(
                 )
                 matched_ci = True
                 in_expected_ci_stack = True
+                in_expected_ci_html = False
+                expect_post_html_blank = False
                 break
-        if not matched_ci and in_expected_ci_stack and (
-            _is_stack_line_for_expected_error(text)
-            or "EOFException" in text
-            or "MinecraftClientHttpException" in text
-            or "InvalidCredentialsException" in text
-            or "AuthenticationException" in text
-            or "CompletionException" in text
-            or "SignedJWT" in text
-            or "BackendCreationException" in text
-        ):
-            matched_ci = True
+        if not matched_ci and in_expected_ci_stack:
+            if in_expected_ci_html:
+                if re.match(r"^\[\d{2}:\d{2}:\d{2}\]\s+\[", text):
+                    in_expected_ci_html = False
+                else:
+                    matched_ci = True
+                    if "</html>" in text:
+                        in_expected_ci_html = False
+                        expect_post_html_blank = True
+            elif expect_post_html_blank and not text:
+                matched_ci = True
+                expect_post_html_blank = False
+            elif "com.mojang.authlib.exceptions.MinecraftClientException:" in text:
+                expect_post_html_blank = False
+                matched_ci = True
+                if "<!DOCTYPE" in text or "<html" in text:
+                    in_expected_ci_html = True
+            elif (
+                _is_stack_line_for_expected_error(text)
+                or "EOFException" in text
+                or "MinecraftClientHttpException" in text
+                or "InvalidCredentialsException" in text
+                or "AuthenticationException" in text
+                or "CompletionException" in text
+                or "SignedJWT" in text
+                or "BackendCreationException" in text
+            ):
+                expect_post_html_blank = False
+                matched_ci = True
         if matched_ci:
             continue
         in_expected_ci_stack = False
+        in_expected_ci_html = False
+        expect_post_html_blank = False
 
         # 5. Non-fatal warnings / verification gaps to surface in summary.
         matched_diag = False
