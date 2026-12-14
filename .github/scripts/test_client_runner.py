@@ -70,6 +70,8 @@ class ClientRunnerTest(unittest.TestCase):
         self.assertEqual(["8.0.312"], [j["java"] for j in jobs if j["game"] == "1.16.4-forge"])
         self.assertIn(("1.20.1-neoforge", "1.20.1-forge"), {(j["game"], j["target"]) for j in jobs})
         self.assertIn(("26.4-neoforge", "26.4.0.6-beta"), {(j["game"], j["loader"]) for j in jobs})
+        self.assertFalse(next(j for j in jobs if j["game"] == "1.20-fabric")["sdl_egl"])
+        self.assertTrue(next(j for j in jobs if j["game"] == "26.4-fabric")["sdl_egl"])
 
     def test_complete_run_required(self):
         rows = [f"{name}\tPASS\t120\tobservations" for name in runner["SCENARIOS"]]

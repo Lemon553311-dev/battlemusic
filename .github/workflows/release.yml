@@ -193,10 +193,15 @@ jobs:
           distribution: temurin
           java-version: '25'
       - name: Prepare virtual display and pinned launcher
+        env:
+          SDL_EGL: ${{ matrix.sdl_egl }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth x11-xserver-utils libgl1-mesa-dri libflite1 libegl1 libegl-mesa0 mesa-vulkan-drivers
-          curl --retry 4 -fsSL https://github.com/headlesshq/headlessmc/releases/download/3.0.0-RC9/headlessmc.jar -o headlessmc.jar
+          packages=(xvfb xauth x11-xserver-utils libgl1-mesa-dri libflite1)
+          if [[ "$SDL_EGL" == true ]]; then
+            packages+=(libegl1 libegl-mesa0 mesa-vulkan-drivers)
+          fi
+          bash .github/scripts/apt-install.sh "${packages[@]}"
+          curl --connect-timeout 15 --max-time 60 --retry 4 --retry-delay 5 -fsSL https://github.com/headlesshq/headlessmc/releases/download/3.0.0-RC9/headlessmc.jar -o headlessmc.jar
           echo 'a343a7c51e48c566a5cd408bd0012ddf091ea105ecc31daff00af600d3a7218a  headlessmc.jar' | sha256sum --check
       - name: Launch the collected jar with required dependencies only
         env:
