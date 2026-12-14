@@ -38,8 +38,30 @@ public final class BattleMusicClient {
 
 	/** Minimal logger matching the call shapes production code uses. */
 	public static final class StubLogger {
-		public void info(String message, Object... args) {}
-		public void warn(String message, Object... args) {}
-		public void error(String message, Object... args) {}
+		@FunctionalInterface
+		public interface Listener {
+			void onLog(String level, String message, Object... args);
+		}
+
+		private volatile Listener listener;
+
+		public void setListener(Listener listener) {
+			this.listener = listener;
+		}
+
+		public void info(String message, Object... args) {
+			Listener l = listener;
+			if (l != null) l.onLog("INFO", message, args);
+		}
+
+		public void warn(String message, Object... args) {
+			Listener l = listener;
+			if (l != null) l.onLog("WARN", message, args);
+		}
+
+		public void error(String message, Object... args) {
+			Listener l = listener;
+			if (l != null) l.onLog("ERROR", message, args);
+		}
 	}
 }

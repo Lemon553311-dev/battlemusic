@@ -5,7 +5,9 @@ import me.lemon553311.battlemusic.config.BattleMusicConfig;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-//? if >=1.19.3 {
+//? if forge {
+/*import net.minecraftforge.registries.ForgeRegistries;
+*///?} elif >=1.19.3 {
 import net.minecraft.core.registries.BuiltInRegistries;
 //?} else {
 /*import net.minecraft.core.Registry;
@@ -88,11 +90,7 @@ public class BossDetector {
 			if (!e.isAlive() || e.distanceToSqr(player) > rSq) continue;
 			if (isBoss(e)) {
 				BattleMusicClient.debug("Boss detected: {} (~{} blocks)",
-						//? if >=1.19.3 {
-						BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()),
-						//?} else {
-						/*Registry.ENTITY_TYPE.getKey(e.getType()),
-						*///?}
+						entityTypeId(e.getType()),
 						String.format(Locale.ROOT, "%.1f", Math.sqrt(e.distanceToSqr(player))));
 				lastBoss = e;
 				return true;
@@ -115,14 +113,24 @@ public class BossDetector {
 			return false;
 		}
 		EntityType<?> type = e.getType();
-		// never name the registry-key type (renamed ResourceLocation -> Identifier in
-		// 26.1); toString() inline needs no import at all
-		//? if >=1.19.3 {
-		String id = BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
-		//?} else {
-		/*String id = Registry.ENTITY_TYPE.getKey(type).toString();
-		*///?}
+		String id = entityTypeId(type);
 		if (config.includeMiniBosses && MINI_BOSS_IDS.contains(id)) return true;
 		return extraBossIds.contains(id);
+	}
+
+	private static String entityTypeId(EntityType<?> type) {
+		// Never name the registry-key class (renamed ResourceLocation -> Identifier in 26.1);
+		// use ForgeRegistries on Forge to avoid deprecation warnings on vanilla registry fields.
+		//? if forge && >=1.19 {
+		/*Object key = ForgeRegistries.ENTITY_TYPES.getKey(type);
+		return key != null ? key.toString() : "";
+		*///?} elif forge {
+		/*Object key = ForgeRegistries.ENTITIES.getKey(type);
+		return key != null ? key.toString() : "";
+		*///?} elif >=1.19.3 {
+		return BuiltInRegistries.ENTITY_TYPE.getKey(type).toString();
+		//?} else {
+		/*return Registry.ENTITY_TYPE.getKey(type).toString();
+		*///?}
 	}
 }

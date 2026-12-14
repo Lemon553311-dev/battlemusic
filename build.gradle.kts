@@ -57,11 +57,18 @@ dependencies {
 			modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fabric_api")}")
 
 			if (findProperty("deps.modmenu_from_modrinth") == "true") {
-				modImplementation("maven.modrinth:modmenu:${property("deps.modmenu")}")
+				modImplementation("maven.modrinth:modmenu:${property("deps.modmenu")}") {
+					exclude(group = "net.fabricmc", module = "fabric-loader")
+					exclude(group = "net.fabricmc.fabric-api")
+				}
 			} else {
-				modImplementation("com.terraformersmc:modmenu:${property("deps.modmenu")}")
+				modImplementation("com.terraformersmc:modmenu:${property("deps.modmenu")}") {
+					exclude(group = "net.fabricmc", module = "fabric-loader")
+					exclude(group = "net.fabricmc.fabric-api")
+				}
 			}
 			modImplementation("me.shedaniel.cloth:cloth-config-fabric:${property("deps.cloth_config")}") {
+				exclude(group = "net.fabricmc", module = "fabric-loader")
 				exclude(group = "net.fabricmc.fabric-api")
 			}
 		}
@@ -93,6 +100,27 @@ val mixinFile = "battlemusic.mixins.json"
 if (loader == "forge") {
 	loom.forge { mixinConfig(mixinFile) }
 	tasks.jar { manifest.attributes("MixinConfigs" to mixinFile) }
+	// Loom's log4j2.fabric.xml puts DebugFile first without Forge's marker
+	// filters, causing ModLauncher 8.1.3 LaunchPluginHandler debug logs during
+	// %xEx stack formatting to re-enter DebugFile recursively on 1.16.5-forge.
+	tasks.withType(net.fabricmc.loom.task.launch.GenerateLog4jConfigTask::class.java).configureEach {
+		doLast {
+			val config = outputFile.get().asFile
+			val xml = config.readText()
+			if ("LAUNCHPLUGIN" !in xml && "<Appenders>" in xml) {
+				config.writeText(
+					xml.replace(
+						"<Appenders>",
+						"\t<Filters>\n" +
+							"\t\t<ThresholdFilter level=\"WARN\" onMatch=\"ACCEPT\" onMismatch=\"NEUTRAL\"/>\n" +
+							"\t\t<MarkerFilter marker=\"LAUNCHPLUGIN\" onMatch=\"DENY\" onMismatch=\"NEUTRAL\"/>\n" +
+							"\t\t<MarkerFilter marker=\"CLASSLOADING\" onMatch=\"DENY\" onMismatch=\"NEUTRAL\"/>\n" +
+							"\t</Filters>\n\t<Appenders>"
+					)
+				)
+			}
+		}
+	}
 }
 
 if (providers.gradleProperty("battleMusicClientTest").isPresent) {
@@ -121,6 +149,7 @@ tasks {
 			"mc_range_maven" to (project.findProperty("mod.mc_range_maven") ?: ""),
 			"display_test_line" to (project.findProperty("mod.display_test_line") ?: ""),
 			"client_side_only_line" to (project.findProperty("mod.client_side_only_line") ?: ""),
+			"mod_logo_entry" to "logoFile=\"battlemusic_icon.png\"",
 			"pack_format" to (project.findProperty("mod.pack_format") ?: "15"),
 		)
 		props.forEach { (key, value) -> inputs.property(key, value) }

@@ -7,6 +7,19 @@ inputs:
   save-cache:
     description: Allow successful builds on main to populate the shared caches
     default: 'false'
+outputs:
+  save-base:
+    description: Whether this target owns the shared tier base cache
+    value: ${{ steps.plan.outputs.save_base }}
+  target-cache-hit:
+    description: Whether the per-target dependency overlay cache matched exactly
+    value: ${{ steps.target-cache.outputs.cache-hit }}
+  target-primary-key:
+    description: Exact cache key for this target's dependency overlay
+    value: ${{ steps.target-cache.outputs.cache-primary-key }}
+  base-manifest:
+    description: Path to recorded base cache file manifest for delta extraction
+    value: ${{ steps.snapshot.outputs.manifest }}
 runs:
   using: composite
   steps:
@@ -21,11 +34,23 @@ runs:
       shell: bash
       run: cp .github/gradle/verification-metadata.xml gradle/verification-metadata.xml
 
+    - name: Setup JDK 8 for 1.16.5
+      if: startsWith(inputs.target, '1.16.5-')
+      uses: ./.github/actions/setup-jdk
+      with:
+        distribution: temurin
+        java-version: '8'
+    - name: Setup verified legacy JDK 16 for 1.17.1
+      if: startsWith(inputs.target, '1.17.1-')
+      uses: ./.github/actions/setup-jdk
+      with:
+        distribution: temurin
+        java-version: '16.0.2+7'
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
+        verify-signature: 'true'
         java-version: |
-          ${{ startsWith(inputs.target, '1.16.5-') && '8' || startsWith(inputs.target, '1.17.1-') && '16' || '' }}
           17
           21
           25
@@ -44,26 +69,54 @@ runs:
         path: ~/.gradle/wrapper/dists
         key: gradle-wrapper-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}
 
-    - name: Cache Gradle dependencies
-      if: env.COLLECT_CHECKSUMS != 'true' && inputs.save-cache == 'true' && github.ref == 'refs/heads/main'
+    - name: Plan scoped Gradle module cache layers
+      id: plan
+      if: env.COLLECT_CHECKSUMS != 'true'
+      shell: bash
+      run: python3 .github/scripts/cache_overlay.py plan --target "${{ inputs.target }}"
+
+    - name: Cache shared tier Gradle dependencies
+      if: env.COLLECT_CHECKSUMS != 'true' && inputs.save-cache == 'true' && steps.plan.outputs.save_base == 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        # Cache downloads and resolution metadata. Gradle recreates locks and derived caches.
+        # Cache downloads and resolution metadata once per buildscript tier.
         path: |
           ~/.gradle/caches/modules-2/files-2.1
           ~/.gradle/caches/modules-2/metadata-*
           ~/.gradle/caches/modules-2/resources-2.1
-        # Never reuse pre-verification caches for strict builds.
-        key: gradle-modules-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('.github/gradle/verification-metadata.xml', 'settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
-        restore-keys: gradle-modules-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
+        key: gradle-base-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_tier }}-${{ steps.plan.outputs.base_hash }}
+        restore-keys: gradle-base-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_tier }}-
 
-    - name: Restore Gradle dependencies
-      if: env.COLLECT_CHECKSUMS != 'true' && (inputs.save-cache != 'true' || github.ref != 'refs/heads/main')
+    - name: Restore shared tier Gradle dependencies
+      if: env.COLLECT_CHECKSUMS != 'true' && (inputs.save-cache != 'true' || steps.plan.outputs.save_base != 'true' || github.ref != 'refs/heads/main')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.gradle/caches/modules-2/files-2.1
           ~/.gradle/caches/modules-2/metadata-*
           ~/.gradle/caches/modules-2/resources-2.1
-        key: gradle-modules-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ hashFiles('.github/gradle/verification-metadata.xml', 'settings.gradle.kts', 'gradle.properties', 'stonecutter*.toml', 'stonecutter.gradle.kts', 'build*.gradle.kts', 'gradle/*.gradle', 'gradle/wrapper/gradle-wrapper.properties', 'tests/build.gradle.kts') }}
-        restore-keys: gradle-modules-v3-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
+        key: gradle-base-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_tier }}-${{ steps.plan.outputs.base_hash }}
+        restore-keys: gradle-base-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.plan.outputs.cache_tier }}-
+
+    - name: Snapshot restored base modules before target overlay
+      id: snapshot
+      if: env.COLLECT_CHECKSUMS != 'true' && steps.plan.outputs.save_base != 'true'
+      shell: bash
+      run: |
+        manifest="$RUNNER_TEMP/base-files-${{ inputs.target }}.txt"
+        python3 .github/scripts/cache_overlay.py snapshot --root ~/.gradle/caches/modules-2/files-2.1 --out "$manifest"
+        echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+
+    - name: Restore target-specific Gradle dependency overlay
+      id: target-cache
+      if: env.COLLECT_CHECKSUMS != 'true' && steps.plan.outputs.save_base != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.gradle/caches/target-overlay
+        key: gradle-target-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ steps.plan.outputs.dep_hash }}
+        restore-keys: gradle-target-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-
+
+    - name: Merge target dependency overlay into Gradle cache
+      if: env.COLLECT_CHECKSUMS != 'true' && steps.plan.outputs.save_base != 'true'
+      shell: bash
+      run: python3 .github/scripts/cache_overlay.py merge --src ~/.gradle/caches/target-overlay --dst ~/.gradle/caches/modules-2/files-2.1

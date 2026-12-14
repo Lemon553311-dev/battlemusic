@@ -174,6 +174,10 @@ def run(target, pin, api, jar):
         print("\n".join(log.read_text(errors="replace").splitlines()[-100:]))
         raise RuntimeError(f"{target} failed packaged client startup (exit {result.returncode}), see {log}")
     print(marker.read_text())
+    import log_audit
+    audit = log_audit.audit_installed_dir(target, workspace)
+    if log_audit._has_critical_failure(audit):
+        raise RuntimeError(log_audit.render_markdown_summary([audit]))
 
 
 if __name__ == "__main__":

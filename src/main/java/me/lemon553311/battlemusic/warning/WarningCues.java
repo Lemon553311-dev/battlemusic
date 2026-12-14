@@ -91,7 +91,7 @@ public final class WarningCues {
 				mkId("warning_cues"),
 				(graphics, delta) -> onHudRender(graphics));
 		//?} elif fabric {
-		/*HudRenderCallback.EVENT.register((graphics, tickDelta) -> onHudRender(graphics));
+		/*registerLegacyFabricHud();
 		*///?} elif forge && >=1.20 {
 		/*MinecraftForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) -> onHudRender(e.getGuiGraphics()));
 		*///?} elif forge && >=1.19 {
@@ -106,6 +106,15 @@ public final class WarningCues {
 		/*NeoForge.EVENT_BUS.addListener((RenderGuiEvent.Post e) -> onHudRender(e.getGuiGraphics()));
 		*///?}
 	}
+
+	//? if fabric && <1.21.6 {
+	/*// HudElementRegistry arrives in 1.21.6, while HudLayerRegistrationCallback is absent
+	// from early 1.21.5 Fabric API releases still covered by fabric_api_compat = "*".
+	@SuppressWarnings("deprecation")
+	private void registerLegacyFabricHud() {
+		HudRenderCallback.EVENT.register((graphics, tickDelta) -> onHudRender(graphics));
+	}
+	*///?}
 
 	public void onClientTick(Minecraft client, boolean connected) {
 		LocalPlayer player = connected && client.level != null && enabled() ? client.player : null;

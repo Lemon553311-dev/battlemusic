@@ -223,6 +223,62 @@ class MusicChannelPlaybackTest {
 		assertTrue(line.hasSignal());
 	}
 
+	@Test
+	void audioDeviceSetupFailureLogsExceptionAndRecoversCleanly() throws Exception {
+		Path track = fixture("mono.ogg");
+		java.util.List<Throwable> loggedThrowables = new java.util.concurrent.CopyOnWriteArrayList<>();
+		java.util.List<String> loggedMessages = new java.util.concurrent.CopyOnWriteArrayList<>();
+		CountDownLatch failureLogged = new CountDownLatch(1);
+		me.lemon553311.battlemusic.BattleMusicClient.LOGGER.setListener((level, message, args) -> {
+			loggedMessages.add(level + ":" + message);
+			if ("WARN".equals(level) && args != null) {
+				for (Object arg : args) {
+					if (arg instanceof Throwable) {
+						loggedThrowables.add((Throwable) arg);
+						// Simulate nested diagnostic logging during failure handling
+						me.lemon553311.battlemusic.BattleMusicClient.LOGGER.info("post-warning check");
+						failureLogged.countDown();
+					}
+				}
+			}
+		});
+		try {
+			AtomicInteger attempts = new AtomicInteger();
+			RecordingAudioLine recoveryLine = new RecordingAudioLine(false);
+			MusicChannel.LineFactory failingOnce = (MusicChannel.LineFactory) Proxy.newProxyInstance(
+					MusicChannel.LineFactory.class.getClassLoader(),
+					new Class<?>[] {MusicChannel.LineFactory.class},
+					(proxy, method, args) -> {
+						if (attempts.getAndIncrement() == 0) {
+							throw new IllegalArgumentException("Simulated unavailable sound output");
+						}
+						return recoveryLine;
+					});
+			channel = new MusicChannel(engine, "regular", failingOnce);
+			assertTrue(channel.start(track, false, 0, 0));
+			awaitFinished();
+			assertTrue(failureLogged.await(2, TimeUnit.SECONDS), "expected warning log with exception");
+			assertTrue(channel.hasOutputFailure(), "expected audio setup failure flag");
+			assertEquals(1, loggedThrowables.size());
+			Throwable logged = loggedThrowables.get(0);
+			assertInstanceOf(IllegalArgumentException.class, logged);
+			assertEquals("Simulated unavailable sound output", logged.getMessage());
+			assertTrue(java.util.Arrays.stream(logged.getStackTrace())
+					.anyMatch(e -> e.getClassName().endsWith("MusicChannel") && "streamLoop".equals(e.getMethodName())),
+					"expected MusicChannel.streamLoop in preserved stack trace");
+			assertTrue(loggedMessages.stream().anyMatch(m -> m.startsWith("INFO:post-warning check")),
+					"logging system should remain usable after exception");
+
+			assertTrue(channel.start(track, false, 0, 0));
+			channel.fadeTo(1f, 0, false);
+			assertTrue(recoveryLine.awaitClosed(), "recovery playback did not finish");
+			assertTrue(recoveryLine.hasSignal(), "recovery playback produced no audio signal");
+			assertFalse(channel.hasOutputFailure(), "unexpected secondary audio failure during recovery");
+		} finally {
+			me.lemon553311.battlemusic.BattleMusicClient.LOGGER.setListener(null);
+		}
+	}
+
 	private void awaitFinished() throws InterruptedException {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
 		while (!channel.isFinished() && System.nanoTime() < deadline) Thread.sleep(5);

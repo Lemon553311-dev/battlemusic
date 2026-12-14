@@ -34,6 +34,7 @@ for delay in 10 30; do
     -e '^Plugin \[id: .* was not found' \
     -e '^[[:space:]>]*Could not resolve all (files|artifacts|dependencies) for configuration' \
     -e '^[[:space:]>]*Could not (download |get resource |GET |HEAD )' \
+    -e 'HTTP response code: (429|5[0-9]{2})' \
     -e 'net\.fabricmc\.loom\.util\.download\.DownloadException: Failed to download' \
     -e '^Exception in thread "main" java\.net\.(SocketException: Connection reset|SocketTimeoutException:)' \
     "$build_log"; then
