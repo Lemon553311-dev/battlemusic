@@ -15,6 +15,49 @@ run_gradle_build() {
   "${build[@]}" "$@"
 }
 
+ensure_verified_specialsource() {
+  case "$*" in
+    *1.16.5-forge*|*dependency*) ;;
+    *)
+      if [[ "${RECORD_DEPENDENCIES:-}" != true ]]; then
+        return 0
+      fi
+      ;;
+  esac
+  local gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+  local dest="$gradle_home/caches/fabric-loom/1.16.5/mcp/1.16.5-20210115.111550/downloads/c04fc0ecd95bb6116f531b22"
+  local expected_sha256="9105207cc68fbba768b314fa8584f7c63de2cf664f1fd50aaab4a386975a88bd"
+  if [[ -f "$dest" ]]; then
+    if echo "$expected_sha256  $dest" | sha256sum -c --status; then
+      return 0
+    fi
+    echo "::warning::Removing corrupted SpecialSource cache entry at $dest"
+    rm -f "$dest"
+  fi
+  mkdir -p "$(dirname "$dest")"
+  local tmp
+  tmp=$(mktemp "$(dirname "$dest")/.specialsource.XXXXXX")
+  local url
+  for url in \
+    "https://maven-central.storage-download.googleapis.com/maven2/net/md-5/SpecialSource/1.8.3/SpecialSource-1.8.3-shaded.jar" \
+    "https://repo1.maven.org/maven2/net/md-5/SpecialSource/1.8.3/SpecialSource-1.8.3-shaded.jar"; do
+    if curl -fsSL --connect-timeout 15 --max-time 60 --retry 2 --retry-delay 3 -o "$tmp" "$url"; then
+      if echo "$expected_sha256  $tmp" | sha256sum -c --status; then
+        mv -f "$tmp" "$dest"
+        return 0
+      fi
+      rm -f "$tmp"
+      echo "::error::SHA-256 verification failed for SpecialSource-1.8.3-shaded.jar from $url" >&2
+      return 1
+    fi
+  done
+  rm -f "$tmp"
+  echo "::warning::Could not pre-seed SpecialSource-1.8.3-shaded.jar; falling back to Gradle/Loom retry."
+  return 0
+}
+
+ensure_verified_specialsource "$@"
+
 build_log=$(mktemp)
 trap 'rm -f "$build_log"' EXIT
 
@@ -45,8 +88,12 @@ for delay in 10 30; do
   if ! grep -Fq 'loom.util.download.DownloadException: Failed to download' "$build_log"; then
     refresh=(--refresh-dependencies)
   fi
-  echo "::warning::Gradle dependency or asset download failed. Retrying in $delay seconds."
-  sleep "$delay"
+  wait_seconds="$delay"
+  if grep -Fq 'HTTP response code: 429' "$build_log" && (( wait_seconds < 65 )); then
+    wait_seconds=65
+  fi
+  echo "::warning::Gradle dependency or asset download failed. Retrying in $wait_seconds seconds."
+  sleep "$wait_seconds"
 done
 
 # On the last attempt, bypass stale Maven lookup results and log the failing URL if available.

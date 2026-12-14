@@ -125,6 +125,11 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "Unauthenticated offline test client cannot authenticate against Mojang/Realms",
     ),
     (
+        "offline-signaling",
+        re.compile(r"Signaling authentication rejected; reconnect disabled for this service"),
+        "Unauthenticated offline test client cannot authenticate against Mojang signaling service",
+    ),
+    (
         "headless-vulkan-fallback",
         re.compile(
             r"(?:Failed to create backend Vulkan"
@@ -170,6 +175,10 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         re.compile(r"DeprecationWarning: Buffer\(\) is deprecated"),
         "GitHub Actions JavaScript runner tooling Buffer() deprecation",
     ),
+)
+
+GRADLE_RETRY_BOUNDARY_RE = re.compile(
+    r"^(?:##\[warning\]|::warning::)?Gradle dependency or asset download failed\. Retrying in \d+ seconds\."
 )
 
 DIAGNOSTIC_WARNING_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -282,6 +291,32 @@ def scan_log_lines(
             scenario = "<post>"
             in_expected_stack_scenario = None
             in_expected_ci_stack = False
+
+        # When gradle-with-retry.sh catches a transient download/asset error and retries,
+        # clear earlier non-critical runner.log errors from the failed attempt while
+        # preserving critical security/JVM/BattleMusic failures and all post-retry output.
+        if (not is_client_test or source_name == "runner.log") and GRADLE_RETRY_BOUNDARY_RE.search(text):
+            kept: list[ClassifiedFinding] = []
+            cleared = 0
+            for f in report.unexpected_errors:
+                if f.source == source_name and f.rule == "unclassified-runtime-error":
+                    cleared += 1
+                else:
+                    kept.append(f)
+            report.unexpected_errors = kept
+            report.ci_environment_limitations.append(
+                ClassifiedFinding(
+                    "ci_environment_limitations",
+                    "gradle-transient-retry",
+                    source_name,
+                    idx,
+                    scenario,
+                    f"{text} (superseded {cleared} pre-retry transient error line(s))",
+                )
+            )
+            in_expected_ci_stack = False
+            in_expected_stack_scenario = None
+            continue
 
         # 1. Critical fail-closed patterns never suppressed by allowlists.
         critical_hit = False

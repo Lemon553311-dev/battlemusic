@@ -139,6 +139,47 @@ class LogAuditTests(unittest.TestCase):
         log_audit.scan_log_lines(standalone, "latest.log", bad, is_client_test=True)
         self.assertFalse(bad.ok)
 
+    def test_signaling_401_and_gradle_retry_boundary(self):
+        signaling_lines = [
+            "[11:58:04] [Signaling/WARN] (Minecraft) Signaling authentication rejected; reconnect disabled for this service",
+            "java.util.concurrent.CompletionException: MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=null]",
+            "\tat java.base/java.util.concurrent.CompletableFuture.wrapInCompletionException(CompletableFuture.java:323)",
+            "Caused by: MinecraftClientHttpException[type=HTTP_ERROR, status=401, response=null]",
+            "\tat knot//com.mojang.authlib.services.signaling.MinecraftServicesSignalingService.lambda$fetchConfiguration$2(MinecraftServicesSignalingService.java:332)",
+            "\t... 8 more",
+        ]
+        sig_report = log_audit.AuditReport(target="26.4-fabric", kind="client")
+        log_audit.scan_log_lines(signaling_lines, "latest.log", sig_report, is_client_test=True)
+        self.assertTrue(sig_report.ok)
+        self.assertEqual([f.rule for f in sig_report.ci_environment_limitations], ["offline-signaling"])
+
+        retry_lines = [
+            "Caused by: net.fabricmc.loom.util.download.DownloadException: Failed to download https://resources.download.minecraft.net/f0/test",
+            "::warning::Gradle dependency or asset download failed. Retrying in 10 seconds.",
+            "> Task :1.18.2-fabric:runClient",
+        ]
+        retried = log_audit.AuditReport(target="1.18.2-fabric", kind="client")
+        log_audit.scan_log_lines(retry_lines, "runner.log", retried, is_client_test=True)
+        self.assertTrue(retried.ok)
+        self.assertEqual([f.rule for f in retried.ci_environment_limitations], ["gradle-transient-retry"])
+
+        unretried = [
+            "::warning::Gradle dependency or asset download failed. Retrying in 10 seconds.",
+            "Caused by: net.fabricmc.loom.util.download.DownloadException: Failed to download https://resources.download.minecraft.net/f0/test",
+        ]
+        failed_after = log_audit.AuditReport(target="1.18.2-fabric", kind="client")
+        log_audit.scan_log_lines(unretried, "runner.log", failed_after, is_client_test=True)
+        self.assertFalse(failed_after.ok)
+
+        critical_before_retry = [
+            "Dependency verification failed for configuration ':1.18.2-fabric:compileClasspath'",
+            "::warning::Gradle dependency or asset download failed. Retrying in 10 seconds.",
+        ]
+        crit = log_audit.AuditReport(target="1.18.2-fabric", kind="client")
+        log_audit.scan_log_lines(critical_before_retry, "runner.log", crit, is_client_test=True)
+        self.assertFalse(crit.ok)
+        self.assertEqual([f.rule for f in crit.unexpected_errors], ["gradle-verification-failure"])
+
 
 if __name__ == "__main__":
     unittest.main()
