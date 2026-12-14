@@ -151,7 +151,8 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "headless-openal-stop",
         re.compile(
-            r"\[Sound engine/ERROR\] \((?:Minecraft|com\.mojang\.blaze3d\.audio\.OpenAlUtil)\) "
+            r"\[Sound engine/ERROR\] "
+            r"(?:\((?:Minecraft|com\.mojang\.blaze3d\.audio\.OpenAlUtil)\)|\[(?:[^\]]*[./])?OpenAlUtil/?\]:) "
             r"Stop: Invalid name parameter\."
         ),
         "Vanilla SoundEngine OpenAL channel stop race under headless null audio driver",

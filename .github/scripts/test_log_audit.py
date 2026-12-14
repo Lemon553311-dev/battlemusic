@@ -185,12 +185,14 @@ class LogAuditTests(unittest.TestCase):
             "[client-test] START seek-and-disconnect",
             "[19:18:04] [Sound engine/ERROR] (Minecraft) Stop: Invalid name parameter.",
             "[19:18:04] [Sound engine/ERROR] (com.mojang.blaze3d.audio.OpenAlUtil) Stop: Invalid name parameter.",
+            "[21:02:41] [Sound engine/ERROR] [com.mojang.blaze3d.audio.OpenAlUtil/]: Stop: Invalid name parameter.",
+            "[21:02:41] [Sound engine/ERROR] [mojang/OpenAlUtil]: Stop: Invalid name parameter.",
             "[client-test] seek-and-disconnect\tPASS\t500\tok",
         ]
         ok_report = log_audit.AuditReport(target="1.16.5-forge", kind="client")
         log_audit.scan_log_lines(ok_lines, "latest.log", ok_report, is_client_test=True)
         self.assertTrue(ok_report.ok)
-        self.assertEqual([f.rule for f in ok_report.ci_environment_limitations], ["headless-openal-stop", "headless-openal-stop"])
+        self.assertEqual([f.rule for f in ok_report.ci_environment_limitations], ["headless-openal-stop"] * 4)
 
         bad_lines = [
             "[19:18:04] [Sound engine/ERROR] (Minecraft) Fatal OpenAL device failure",
