@@ -93,3 +93,23 @@ class ClientRunnerTest(unittest.TestCase):
                 suite = ET.parse(workspace / "results.xml").getroot()
                 self.assertEqual(expected, suite.get("failures") == "0")
                 self.assertEqual(len(suite.findall(".//failure")), int(suite.get("failures")))
+
+    def test_installed_transient_launcher_detection(self):
+        installed = runpy.run_path(str(Path(__file__).with_name("installed-test.py")))
+        is_transient = installed["_is_transient_launcher_failure"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "run"
+            (game / "crash-reports").mkdir(parents=True)
+            (game / "logs").mkdir(parents=True)
+            log = root / "launch.log"
+
+            log.write_text("java.io.IOException: Server returned HTTP response code: 502 for URL: https://example.com\n")
+            self.assertTrue(is_transient(log, game))
+
+            (game / "logs" / "latest.log").write_text("Battle Music initialised\n")
+            self.assertFalse(is_transient(log, game))
+            (game / "logs" / "latest.log").unlink()
+
+            (game / "crash-reports" / "crash.txt").write_text("boom\n")
+            self.assertFalse(is_transient(log, game))

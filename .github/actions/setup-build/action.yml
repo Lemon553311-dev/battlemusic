@@ -46,14 +46,32 @@ runs:
       with:
         distribution: temurin
         java-version: '16.0.2+7'
+    - name: Select required signed JDKs for target
+      id: jdks
+      shell: bash
+      run: |
+        ver="${{ inputs.target }}"
+        ver="${ver%-*}"
+        case "$ver" in
+          1.16.5|1.17.1|26.*)
+            printf 'versions=25\n' >> "$GITHUB_OUTPUT"
+            ;;
+          1.18|1.18.*|1.19|1.19.*|1.20|1.20.[1-4])
+            printf 'versions<<EOF\n17\n25\nEOF\n' >> "$GITHUB_OUTPUT"
+            ;;
+          1.20.[5-9]|1.21|1.21.*)
+            printf 'versions<<EOF\n21\n25\nEOF\n' >> "$GITHUB_OUTPUT"
+            ;;
+          *)
+            printf 'versions<<EOF\n17\n21\n25\nEOF\n' >> "$GITHUB_OUTPUT"
+            ;;
+        esac
+
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         verify-signature: 'true'
-        java-version: |
-          17
-          21
-          25
+        java-version: ${{ steps.jdks.outputs.versions }}
 
     - name: Cache Gradle distribution
       if: inputs.save-cache == 'true' && github.ref == 'refs/heads/main'

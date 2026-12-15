@@ -495,9 +495,10 @@ final class ClientScenarios {
 			require(client.onClient(() -> recentDamage() == 2.0 && health() == 18f), "PvP damage did not accumulate");
 			RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
 			server.command("tp @a[tag=subject] 0.5 100 0.5");
-			client.await("PvP timer to count down", 8, () -> combatLeft() > 0 && combatLeft() < 1.8);
+			client.await("PvP timer to count down", 8, () -> combatLeft() > 0 && combatLeft() < 2.4);
 			opponent.hit(3);
-			client.await("third hit to refresh the timer", 8, () -> combatLeft() > 2.1 && health() < 18f);
+			client.await("third hit to refresh the timer", 8, () -> combatLeft() > 2.55 && health() < 18f);
+			require(heavy.isOpen(), "PvP ended before the third hit landed");
 			report.observe(client.onClient(client::snapshot));
 			require(client.onClient(() -> health() == 17f), "Third player hit should remove exactly 1 HP");
 			awaitClosed(heavy);
@@ -559,6 +560,7 @@ final class ClientScenarios {
 		client.await("the death screen hold", 10, () -> (Boolean) read(client.state(), "playerWasDead"));
 		require(regular.isOpen(), "Death stopped music before the hold");
 		server.command("kill @e[type=minecraft:creeper]");
+		client.await("the creepers to disappear before respawn", 15, () -> client.entities("Creeper").isEmpty());
 		client.onClient(() -> call(previous, "respawn"));
 		client.await("new player after respawn", 15, () -> client.player() != null
 				&& client.player() != previous && health() > 0);

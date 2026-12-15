@@ -25,7 +25,7 @@ final class WarningPixels {
 			Process capture = new ProcessBuilder("import", "-silent", "-window", "root",
 					"-trim", "+repage",
 					"-define", "png:compression-level=1", png.toString()).inheritIO().start();
-			if (!capture.waitFor(3, TimeUnit.SECONDS)) {
+			if (!capture.waitFor(5, TimeUnit.SECONDS)) {
 				capture.destroyForcibly();
 				throw new AssertionError("Timed out capturing warning image");
 			}

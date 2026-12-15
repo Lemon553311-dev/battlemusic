@@ -232,6 +232,14 @@ final class RunningClient {
 	}
 
 	List<Object> livingEntities(String simpleName) throws Exception {
+		return entities(simpleName, true);
+	}
+
+	List<Object> entities(String simpleName) throws Exception {
+		return entities(simpleName, false);
+	}
+
+	private List<Object> entities(String simpleName, boolean livingOnly) throws Exception {
 		Object player = player();
 		Object level = read(minecraft, "level");
 		Object box = call(call(player, "getBoundingBox"), "inflate", new Class<?>[] {double.class}, 40.0);
@@ -239,7 +247,8 @@ final class RunningClient {
 				new Class<?>[] {type("net.minecraft.world.entity.Entity"), box.getClass()}, player, box);
 		List<Object> matching = new ArrayList<>();
 		for (Object candidate : nearby) {
-			if (candidate.getClass().getSimpleName().equals(simpleName) && (Boolean) call(candidate, "isAlive")) {
+			if (candidate.getClass().getSimpleName().equals(simpleName)
+					&& (!livingOnly || (Boolean) call(candidate, "isAlive"))) {
 				matching.add(candidate);
 			}
 		}
