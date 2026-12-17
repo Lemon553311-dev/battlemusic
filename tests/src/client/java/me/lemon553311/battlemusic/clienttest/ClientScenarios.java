@@ -518,8 +518,7 @@ final class ClientScenarios {
 			require(heavy.isOpen(), "PvP ended before the third hit landed");
 			report.observe(client.onClient(client::snapshot));
 			require(client.onClient(() -> health() == 17f), "Third player hit should remove exactly 1 HP");
-			awaitClosed(heavy);
-			require(client.onClient(() -> combatLeft() == 0.0), "PvP ended before its timeout");
+			awaitPvpEnd(heavy);
 
 			// A one-point hit is indistinguishable from the tracker's masked-hit fallback.
 			// Strength II raises an unarmed hit to 7 HP. Test the default threshold
@@ -555,11 +554,22 @@ final class ClientScenarios {
 		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
 		require(client.onClient(() -> health() == (absorbed ? 20f : 13f) && recentDamage() == 7.0),
 				"Damage attribution changed while starting heavy PvP music");
-		awaitClosed(heavy);
+		awaitPvpEnd(heavy);
 		require(client.onClient(() -> combatLeft() == 0.0
 				&& (recentDamage() == 7.0 || recentDamage() == 0.0)
 				&& health() == (absorbed ? 20f : 13f)),
 				"PvP timeout or damage attribution changed after the hit");
+	}
+
+	private void awaitPvpEnd(RecordingAudioLine line) throws Exception {
+		// Slow frames are capped by the combat clock. Check the full countdown
+		// separately from the wall-clock deadline for closing the audio device.
+		client.await("the PvP timeout", 15, () -> {
+			if (combatLeft() == 0.0) return true;
+			require(line.isOpen(), "PvP ended before its timeout");
+			return false;
+		});
+		awaitClosed(line);
 	}
 
 	private double recentDamage() throws Exception {
