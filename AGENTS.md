@@ -6,8 +6,9 @@ Client-side Minecraft mod ("Battle Music", package `me.lemon553311.battlemusic`)
 
 ## Testing and verification
 
-- Run GitHub Actions for every target on every change. Every version and loader gets its own build, JUnit run against that target's preprocessed sources, and the same Minecraft scenarios. Inspect the results for the tested commit, fix failures and report any unverified targets. See `tests/README.md`.
+- Run GitHub Actions for every target on every change. Every version and loader gets its own build, JUnit run against that target's preprocessed sources, and the same Minecraft scenarios. When `git` remote push and `gh` access are available (`gh auth status`), push to a non-`main`, non-tag feature branch (`ci/...`, `fix/...`) to run `Build & Release` and `CodeQL` yourself, monitor the run (`gh run watch`), inspect failing job logs/artifacts (`gh api .../actions/jobs/<id>/logs`), and iterate until all active targets pass rather than stopping at `"awaiting CI verification"`. Note that `actions/cache/save` runs only on `refs/heads/main`, so branch runs verify correctness while warm cache hit rates must be measured after merging to `main`. See `tests/README.md`.
 - The active project controls the source checkout. It gives that version no testing priority. A local build, a single-target run or a game-free test pass is only a development check.
+- Run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s .github/scripts` whenever touching CI scripts, workflows, or actions. Client integration runs and installed smoke tests enforce fail-closed runtime auditing via `.github/scripts/log_audit.py`; keep allowlists tightly scoped to exact messages, classes/loaders, and test scenarios.
 - Keep gameplay tests in `tests/src/client`. Drive real client behavior, assert the result and record useful evidence on success and failure. Adapt API differences in the bindings. Keep the scenario list identical across targets.
 - Every advertised patch also launches the collected jar with required dependencies. Keep `tests/installation-pins.toml` in sync and inspect `python3 .github/scripts/client-test.py --installations`.
 - Use `python3 .github/scripts/client-test.py --matrix` to enumerate the jobs. To reproduce a failure locally, set `TARGET` to its exact `<mc>-<loader>` value.
@@ -48,10 +49,11 @@ python3 .github/scripts/client-test.py "$TARGET"
 
 ## Metadata & dependency gotchas
 
-- `fabric.mod.json`, `META-INF/mods.toml`, `META-INF/neoforge.mods.toml`, `pack.mcmeta` are templated by `processResources expand()` from `stonecutter.properties.toml`. The mods.toml → neoforge.mods.toml switch is exactly MC 1.20.5; NeoForge 1.20.4 needs `mod.fml_range` set or the jar is silently dropped from the mod list.
+- `fabric.mod.json`, `META-INF/mods.toml`, `META-INF/neoforge.mods.toml`, `pack.mcmeta` are templated by `processResources expand()` from `stonecutter.properties.toml`. The mods.toml → neoforge.mods.toml switch is exactly MC 1.20.5; NeoForge 1.20.4 needs `mod.fml_range` set or the jar is silently dropped from the mod list; `neoforge.mods.toml` templates `${mod_logo_entry}` (`iconFile` for `>=26.3`, `logoFile` below).
 - Fabric API's mod id is version-dependent: `fabric` pre-1.19.3, `fabric-api` after — pinned per tier as `mod.fabric_api_id`. Wrong id = "fabric-api missing" crash even when installed.
-- Verify dep pins against real Maven directory listings, not Modrinth's `version_number` field (Cloth Config's carries a `+fabric` suffix absent from actual artifacts). If the TerraformersMC maven 400s on a Mod Menu jar, set `deps.modmenu_from_modrinth = "true"` for that tier.
+- Verify dep pins against real Maven directory listings, not Modrinth's `version_number` field (Cloth Config's carries a `+fabric` suffix absent from actual artifacts). Keep transitive `net.fabricmc:fabric-loader` and `net.fabricmc.fabric-api` excluded on `modmenu`/`cloth-config-fabric` in `build*.gradle.kts` (`dependency_graph.py` fails CI on loader mismatches). If the TerraformersMC maven 400s on a Mod Menu jar, set `deps.modmenu_from_modrinth = "true"` for that tier.
 - Cloth Config's mod id is `cloth_config` (underscore) on Forge/NeoForge; it remains a soft dependency everywhere.
+- CI JDK setup routes through `.github/actions/setup-jdk` (`verify_jdk.py`): unsigned legacy Temurin releases (`8.0.312+7` for `1.16.4-forge`, `16.0.2+7` for `1.17.1`) use pinned Adoptium SHA-256 verification before extraction, while modern JDKs use GPG `verify-signature: true`. Keep the verified `SpecialSource:1.8.3` pre-seed in `.github/scripts/gradle-with-retry.sh` and Forge `GenerateLog4jConfigTask` `<Filters>` in `build.gradle.kts` intact.
 
 ## Releasing
 
