@@ -73,6 +73,9 @@ public class BattleStateMachine {
 	private boolean playerCombatWasHot;
 	private boolean playerWasDead;
 	private double deathHoldSecondsLeft;
+	// A duel can temporarily take over a Heavy mob battle. Keep its latch
+	// independently of the voice currently playing.
+	private boolean mobHeavy;
 	private PvpMusicPool pvpPool;
 	private PvpMusicPool resumePool;
 
@@ -255,14 +258,12 @@ public class BattleStateMachine {
 		battleActive = true;
 		graceSecondsLeft = 0.0;
 		battleHeldByMobsOrBoss = count > 0 || boss;
-		nextTrackAttemptTick = clientTick;
-		continuingPlaylist = false;
-
 		boolean forcedHeavy = boss || count >= config.heavyAggroMobCount;
 		boolean lowHp = player.getHealth() <= config.heavyHealthThreshold;
 		boolean resumeHeavy = resumePhase == Phase.HEAVY && canResume();
-		selectPlayback(playerCombatHot && !forcedHeavy ? Phase.PVP
-				: forcedHeavy || lowHp || resumeHeavy ? Phase.HEAVY : Phase.REGULAR);
+		mobHeavy = forcedHeavy || (!playerCombatHot && (lowHp || resumeHeavy));
+		if (playerCombatHot && !forcedHeavy) selectPlayback(Phase.PVP);
+		else selectPlayback(mobHeavy ? Phase.HEAVY : Phase.REGULAR);
 		if (lowHp && !forcedHeavy && !playerCombatHot) BattleMusicClient.onHeavyFromLowHp();
 
 		BattleMusicClient.debug("BATTLE START (phase={}, boss={}, hp={}, pvp={}, mobs={})",
@@ -271,19 +272,16 @@ public class BattleStateMachine {
 
 	private void updateBattle(LocalPlayer player, boolean boss, boolean playerCombatHot, int count) {
 		boolean forcedHeavy = boss || count >= config.heavyAggroMobCount;
-		if (forcedHeavy) {
-			selectPlayback(Phase.HEAVY);
-		} else if (playerCombatHot) {
+		if (playerCombatHot && !forcedHeavy) {
 			selectPlayback(Phase.PVP);
-		} else if (phase != Phase.HEAVY) {
-			// PvP expired with mobs still engaged, or a Regular battle escalated.
-			if (player.getHealth() <= config.heavyHealthThreshold) {
-				selectPlayback(Phase.HEAVY);
-				BattleMusicClient.onHeavyFromLowHp();
-			} else {
-				selectPlayback(Phase.REGULAR);
-			}
+			return;
 		}
+		if (forcedHeavy) mobHeavy = true;
+		if (!mobHeavy && player.getHealth() <= config.heavyHealthThreshold) {
+			mobHeavy = true;
+			BattleMusicClient.onHeavyFromLowHp();
+		}
+		selectPlayback(mobHeavy ? Phase.HEAVY : Phase.REGULAR);
 	}
 
 	private void selectPlayback(Phase next) {
@@ -354,6 +352,11 @@ public class BattleStateMachine {
 			else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
 		}
 		if (track == null) {
+			// An empty Seek pool after a duel must not keep the PvP track looping.
+			if (activeChannel != null && playingPhase == Phase.PVP && phase != Phase.PVP
+					&& activeChannel.getTargetGain() > 0f) {
+				activeChannel.fadeTo(0f, config.fadeOutDurationSeconds, true);
+			}
 			chatWarnings.checkLibrary(seekMode);
 			nextTrackAttemptTick = clientTick + LIBRARY_RETRY_TICKS;
 			return;

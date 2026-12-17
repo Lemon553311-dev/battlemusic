@@ -409,7 +409,16 @@ final class RunningClient {
 			captureTab(screenshots.resolve(file + ".png"), tab);
 			if (tab.equals("Songs")) {
 				Object toggle = onClient(() -> read(entry("Seek Mode"), "buttonWidget"));
-				onClient(() -> { press(toggle); return null; });
+				onClient(() -> {
+					Object split = songEntry("[Seek Mode] Heavy starts at (m:ss)");
+					require(Boolean.FALSE.equals(call(split, "isEditable")), "Split editable with Seek Mode off");
+					press(toggle);
+					require(Boolean.TRUE.equals(call(split, "isEditable")), "Seek Mode failed to enable split");
+					call(split, "setValue", new Class<?>[]{String.class}, "3:60");
+					require(((java.util.Optional<?>) call(split, "getConfigError")).isPresent(), "Invalid time accepted");
+					call(split, "setValue", new Class<?>[]{String.class}, "0:00.5");
+					return null;
+				});
 				captureTab(screenshots.resolve("songs-seek.png"), tab);
 				onClient(() -> { press(toggle); return null; });
 			}
@@ -441,6 +450,13 @@ final class RunningClient {
 		});
 	}
 
+	private Object songEntry(String name) throws Exception {
+		for (Object field : (List<?>) call(entry("♪ regular.ogg"), "getValue")) {
+			if (name.equals(call(call(field, "getFieldName"), "getString"))) return field;
+		}
+		throw new AssertionError("Missing song control " + name);
+	}
+
 	private Object entry(String name) throws Exception {
 		for (Object list : ((Map<?, ?>) call(screen(), "getCategorizedEntries")).values()) {
 			for (Object entry : (List<?>) list) {
@@ -451,7 +467,14 @@ final class RunningClient {
 	}
 
 	private void captureTab(Path png, String tab) throws Exception {
-		long before = onClient(this::ticks);
+		// Park Minecraft's test cursor above the tabs so hover text never
+		// obscures the controls. Leave the host pointer untouched.
+		long before = onClient(() -> {
+			Object mouse = read(minecraft, "mouseHandler");
+			field(mouse, "xpos").setDouble(mouse, 8);
+			field(mouse, "ypos").setDouble(mouse, 8);
+			return ticks();
+		});
 		await("render " + tab, 10, () -> ticks() >= before + 6
 				&& tab.equals(call(call(screen(), "getSelectedCategory"), "getString")) && overlay() == null);
 		WarningPixels.capture(png);
@@ -506,8 +529,8 @@ final class RunningClient {
 		checkWarningTab(categories);
 
 		require(Boolean.TRUE.equals(call(entries.get("Enabled"), "getValue")), "Expected Enabled toggle = true");
-		require(Integer.valueOf(100).equals(call(entries.get("Regular Battle folder volume"), "getValue")),
-				"Expected IntSlider Regular Battle folder volume = 100");
+		require(Integer.valueOf(100).equals(call(entries.get("Regular Battle volume"), "getValue")),
+				"Expected IntSlider Regular Battle volume = 100");
 		require(call(entries.get("Fade-out duration (seconds)"), "getValue") instanceof Double,
 				"Expected DoubleListEntry for Fade-out duration (seconds)");
 		Object bossIds = call(entries.get("Extra boss entity IDs"), "getValue");

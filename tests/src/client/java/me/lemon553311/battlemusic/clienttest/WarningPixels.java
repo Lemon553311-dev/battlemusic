@@ -25,13 +25,17 @@ final class WarningPixels {
 		throw new AssertionError("Missing or incorrectly scaled warning. See warning-render.png");
 	}
 
-	static void capture(Path png) throws Exception {
+	private static void requirePrivateDisplay() {
 		String display = System.getenv("DISPLAY");
 		String auth = System.getenv("XAUTHORITY");
 		if (display == null || !display.matches(":[0-9]+") || auth == null
 				|| !auth.matches(".*/xvfb-run\\.[^/]+/Xauthority")) {
-			throw new AssertionError("HUD capture requires the isolated xvfb-run display");
+			throw new AssertionError("Game capture requires the isolated xvfb-run display");
 		}
+	}
+
+	static void capture(Path png) throws Exception {
+		requirePrivateDisplay();
 		// Remove Xvfb's black margins to measure the actual game area.
 		Process capture = new ProcessBuilder("import", "-silent", "-window", "root",
 				"-trim", "+repage",

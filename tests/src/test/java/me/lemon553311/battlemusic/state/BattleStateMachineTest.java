@@ -336,6 +336,39 @@ class BattleStateMachineTest {
 	}
 
 	@Test
+	void pvpTimeoutRestoresLatchedHeavyEvenAfterHealing() {
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.REGULAR;
+		config.playerCombatTimeoutSeconds = 1;
+		player.setHealth(4);
+		addAggressiveMob();
+		addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		beginPvpBattle();
+		tick();
+		assertEquals(regularTrack, heavy.getLoaded());
+		player.setHealth(20);
+		for (int i = 0; i < 6; i++) tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls, "Returning to Heavy must not replay the cue");
+	}
+
+	@Test
+	void pvpTimeoutSilencesFullTrackWhenRemainingMobsHaveNoSeekSongs() {
+		config.seekMode = true;
+		config.playerCombatTimeoutSeconds = 1;
+		beginPvpBattle();
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		addAggressiveMob();
+		player.setHealth(20);
+		for (int i = 0; i < 6; i++) tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
 	void bothPvpPoolCanSelectAHeavyFileWithoutEnteringHeavyPhase() {
 		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.BOTH;
 		BattleMusicConfig.SongSetting disabled = new BattleMusicConfig.SongSetting();

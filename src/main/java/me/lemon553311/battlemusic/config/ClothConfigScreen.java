@@ -9,8 +9,8 @@ import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
 import me.shedaniel.clothconfig2.impl.builders.IntSliderBuilder;
 import me.shedaniel.clothconfig2.gui.entries.StringListEntry;
-import me.shedaniel.clothconfig2.gui.entries.StringListListEntry;
-import net.minecraft.client.gui.components.EditBox;
+import me.shedaniel.clothconfig2.gui.entries.AbstractTextFieldListListEntry;
+import me.shedaniel.clothconfig2.gui.entries.AbstractTextFieldListListEntry.AbstractTextFieldListCell;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 
@@ -26,6 +26,7 @@ import net.minecraft.network.chat.TextComponent;
 *///?}
 import net.minecraft.ChatFormatting;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -164,18 +165,18 @@ public final class ClothConfigScreen {
 				.build());
 		heavy.addEntry(roundedSlider(eb, "Aggroed mobs to force heavy", c.heavyAggroMobCount, 1, 50,
 				v -> c.heavyAggroMobCount = v).setDefaultValue(15)
-				.setTooltip(txt("When this many mobs (or more) are aggroed on you, the fight is heavy no matter your health, a big swarm is always intense. Set above 'Aggroed mobs to start battle' to require a real horde."))
+				.setTooltip(txt("This many attackers start Heavy even at full health. Set above the regular mob threshold to reserve Heavy for swarms."))
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("Regular -> Heavy crossfade (seconds)"), c.heavyCrossfadeSeconds)
 				.setDefaultValue(2.0).setMin(0.0).setMax(30.0)
-				.setTooltip(txt("Heavy Playlist only. How long the regular and heavy tracks overlap "
+				.setTooltip(txt("With Seek Mode off, how long the regular and heavy tracks overlap "
 						+ "when a battle escalates. 0 = instant switch."))
 				.setSaveConsumer(v -> c.heavyCrossfadeSeconds = v)
 				.build());
 
 		// PvP combat trigger
 		heading(heavy, eb, "PvP Combat");
-		heavy.addEntry(eb.startTextDescription(txt("Take enough damage from players within the time window to start your selected pool. PvP ignores Seek Mode.")).build());
+		heavy.addEntry(eb.startTextDescription(txt("Take enough damage from players to start the selected pool. PvP ignores Seek Mode.")).build());
 		heavy.addEntry(eb.startBooleanToggle(txt("Enable PvP music"), c.playerDamageTriggerEnabled)
 				.setDefaultValue(true)
 				.setTooltip(txt("Player damage can start music even when no mobs are nearby. Damage you deal does not count."))
@@ -203,10 +204,10 @@ public final class ClothConfigScreen {
 				.setEnumNameProvider(v -> {
 					BattleMusicConfig.PvpMusicPool p = (BattleMusicConfig.PvpMusicPool) v;
 					switch (p) {
-						case REGULAR: return txt("Regular Battle pool");
-						case BOTH: return txt("Regular + Heavy pool");
-						case HEAVY: return txt("Heavy Battle pool");
-						default: return txt("Heavy Battle pool");
+						case REGULAR: return txt("Regular Battle");
+						case BOTH: return txt("Regular + Heavy");
+						case HEAVY:
+						default: return txt("Heavy Battle");
 					}
 				})
 				.setTooltip(txt("Play full tracks from the selected pool using Start at. Seek Mode splits are ignored, even for Heavy Battle."))
@@ -336,8 +337,8 @@ public final class ClothConfigScreen {
 
 	// Cloth normally draws an underline only on the selected row. Use Minecraft's
 	// bordered fields, and insert directly under + so new rows are always in view.
-	private static final class BossIds extends StringListListEntry {
-		private StringListCell added;
+	private static final class BossIds extends AbstractTextFieldListListEntry<String, BossId, BossIds> {
+		private BossId added;
 
 		BossIds(BattleMusicConfig c) {
 			super(txt("Extra boss entity IDs"), new ArrayList<>(c.extraBossIds), true,
@@ -345,27 +346,12 @@ public final class ClothConfigScreen {
 					values -> {
 						c.extraBossIds = new ArrayList<>();
 						for (String id : values) if (!id.trim().isEmpty()) c.extraBossIds.add(id.trim());
-					}, ArrayList::new, txt("Reset"), false, true, true);
-			for (StringListCell cell : cells) decorate(cell);
-			setCreateNewInstance(list -> {
-				added = new StringListCell("", list);
-				decorate(added);
-				return added;
-			});
+					}, ArrayList::new, txt("Reset"), false, true, true, BossId::new);
 			setAddTooltip(txt("Add entity ID"));
 			setRemoveTooltip(txt("Remove selected entity ID"));
 		}
 
-		private void decorate(StringListCell cell) {
-			EditBox input = (EditBox) cell.children().get(0);
-			input.setBordered(true);
-			//? if >=1.20 {
-			input.setHint(txt("minecraft:entity_id"));
-			//?} else {
-			/*input.setSuggestion(input.getValue().isEmpty() ? "minecraft:entity_id" : null);
-			input.setResponder(value -> input.setSuggestion(value.isEmpty() ? "minecraft:entity_id" : null));
-			*///?}
-		}
+		@Override public BossIds self() { return this; }
 
 		@Override
 		public void updateSelected(boolean selected) {
@@ -377,6 +363,45 @@ public final class ClothConfigScreen {
 			}
 			super.updateSelected(selected);
 		}
+	}
+
+	private static final class BossId extends AbstractTextFieldListCell<String, BossId, BossIds> {
+		BossId(String value, BossIds list) {
+			super(value, list);
+			widget.setBordered(true);
+			widget.setSuggestion(getValue().isEmpty() ? "minecraft:entity_id" : null);
+			widget.setResponder(text -> widget.setSuggestion(text.isEmpty() ? "minecraft:entity_id" : null));
+			if (value == null) list.added = this;
+		}
+
+		@Override protected String substituteDefault(String value) { return value == null ? "" : value; }
+		@Override protected boolean isValidText(String text) { return true; }
+		@Override public String getValue() { return widget.getValue(); }
+		@Override public Optional<Component> getError() { return Optional.empty(); }
+
+		// Cloth's selection underline crosses the text of a bordered EditBox.
+		// updateSelected still controls keyboard focus and the native caret.
+		//? if >=26.4 {
+		/*@Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,
+				int index, int y, int x, int width, int height, boolean selected) {
+			super.extractRenderState(graphics, index, y, x, width, height, false);
+		}
+		*///?} elif >=26.1 {
+		/*@Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,
+				int index, int y, int x, int width, int height, int mouseX, int mouseY, boolean selected, float delta) {
+			super.extractRenderState(graphics, index, y, x, width, height, mouseX, mouseY, false, delta);
+		}
+		*///?} elif >=1.20 {
+		@Override public void render(net.minecraft.client.gui.GuiGraphics graphics,
+				int index, int y, int x, int width, int height, int mouseX, int mouseY, boolean selected, float delta) {
+			super.render(graphics, index, y, x, width, height, mouseX, mouseY, false, delta);
+		}
+		//?} else {
+		/*@Override public void render(com.mojang.blaze3d.vertex.PoseStack graphics,
+				int index, int y, int x, int width, int height, int mouseX, int mouseY, boolean selected, float delta) {
+			super.render(graphics, index, y, x, width, height, mouseX, mouseY, false, delta);
+		}
+		*///?}
 	}
 
 	private static void heading(ConfigCategory tab, ConfigEntryBuilder eb, String label) {
@@ -400,8 +425,7 @@ public final class ClothConfigScreen {
 						+ "The Heavy section loops until the battle ends, even after you heal. PvP always plays full tracks."))
 				.setSaveConsumer(v -> c.seekMode = v).build();
 		songs.addEntry(seek);
-		songs.addEntry(eb.startTextDescription(txt("With Seek Mode on, one song covers both phases. "
-				+ "Regular loops before the timestamp. Heavy jumps there and loops to the end. PvP skips the split.")).build());
+		songs.addEntry(eb.startTextDescription(txt("Split one song into two loops. Regular plays before the timestamp, Heavy after. PvP plays the full song.")).build());
 
 		addFolderSongs(songs, eb, c, lib, false, seek);
 		addFolderSongs(songs, eb, c, lib, true, seek);
@@ -412,7 +436,7 @@ public final class ClothConfigScreen {
 		String folder = heavy ? MusicLibrary.HEAVY_DIR : MusicLibrary.REGULAR_DIR;
 		List<Path> tracks = heavy ? lib.heavyTracks() : lib.regularTracks();
 		heading(songs, eb, folder + "   ·   " + tracks.size() + (tracks.size() == 1 ? " song" : " songs"));
-		songs.addEntry(roundedSlider(eb, folder + " folder volume",
+		songs.addEntry(roundedSlider(eb, folder + " volume",
 				(heavy ? c.heavyFolderVolume : c.regularFolderVolume) * 100, 0, 200,
 				v -> {
 					if (heavy) c.heavyFolderVolume = v / 100.0;
@@ -428,16 +452,6 @@ public final class ClothConfigScreen {
 		for (Path path : tracks) {
 			String key = lib.keyFor(path);
 			List<AbstractConfigListEntry> kids = new ArrayList<>();
-			kids.add(roundedSlider(eb, "Volume", savedVolume(c, key) * 100, 0, 200,
-					v -> setting(c, key).volume = v / 100.0).setDefaultValue(100)
-					.setTextGetter(v -> txt(v + "%"))
-					.setTooltip(txt("Adjust this song on top of the folder volume.")).build());
-			kids.add(roundedSlider(eb, "Frequency", savedWeight(c, key), 0, 100,
-					v -> setting(c, key).weight = v).setDefaultValue(50)
-					.setTextGetter(v -> txt(v == 0 ? "Never" : "Weight " + v))
-					.setTooltip(txt("Twice the weight means twice the chance of selection. Zero excludes the song. "
-							+ "Seek Mode compares songs with timestamps across both folders.")).build());
-
 			String start = SettingInputs.timestamp(savedStart(c, key));
 			kids.add(eb.startStrField(txt("Start at (m:ss)"), start)
 					.setDefaultValue("0:00")
@@ -462,10 +476,20 @@ public final class ClothConfigScreen {
 			split.setErrorSupplier(() -> seek.getValue() ? validate.apply(split.getValue()).map(ClothConfigScreen::txt) : Optional.empty());
 			kids.add(split);
 
-			boolean unreadable = !MusicLibrary.isPlayable(path) || !java.nio.file.Files.isReadable(path);
+			kids.add(roundedSlider(eb, "Volume", savedVolume(c, key) * 100, 0, 200,
+					v -> setting(c, key).volume = v / 100.0).setDefaultValue(100)
+					.setTextGetter(v -> txt(v + "%"))
+					.setTooltip(txt("Adjust this song on top of the folder volume.")).build());
+			kids.add(roundedSlider(eb, "Frequency", savedWeight(c, key), 0, 100,
+					v -> setting(c, key).weight = v).setDefaultValue(50)
+					.setTextGetter(v -> txt(v == 0 ? "Never" : "Weight " + v))
+					.setTooltip(txt("Twice the weight means twice the chance of selection. Zero excludes the song. "
+							+ "Seek Mode compares songs with timestamps across both folders.")).build());
+
+			boolean unreadable = !MusicLibrary.isPlayable(path) || !Files.isReadable(path);
 			String status = unreadable ? "Unavailable" : path.toFile().length() == 0 ? "Empty"
 					: savedWeight(c, key) == 0 ? "Off" : null;
-			MutableComponent label = txt("♪ " + path.getFileName());
+			MutableComponent label = txt("♪ " + path.getFileName()).withStyle(s -> s.withColor(ChatFormatting.WHITE));
 			if (status != null) label.append(txt("   " + status).withStyle(s -> s.withColor(ChatFormatting.RED)));
 			songs.addEntry(eb.startSubCategory(label, kids).setExpanded(false).build());
 		}

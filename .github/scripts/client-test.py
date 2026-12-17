@@ -282,8 +282,8 @@ def launch(target, workspace):
     game = workspace / "client"
     config = game / "config"
     config.mkdir(parents=True)
-    # Fit the expanded song controls in one frame on the private 1280x720 display.
-    (game / "options.txt").write_text("overrideWidth:1260\noverrideHeight:710\nguiScale:2\n")
+    # Fit the expanded song controls in one frame on the private 1280x1100 display.
+    (game / "options.txt").write_text("overrideWidth:1260\noverrideHeight:1080\nguiScale:2\ntutorialStep:none\n")
     (config / "battlemusic.json").write_text(json.dumps({
         "enabled": False,
         "debug": True,
@@ -351,7 +351,7 @@ def launch(target, workspace):
         # SDL's GLX visual selection cannot find a matching visual on Xvfb.
         environment["SDL_VIDEO_FORCE_EGL"] = "1"
     subprocess.run([
-        "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
+        "xvfb-run", "-a", "-s", "-screen 0 1280x1100x24",
         "bash", ".github/scripts/gradle-with-retry.sh", f":{target}:runClient",
         "--configure-on-demand", "--no-daemon", "--stacktrace", f"-PbattleMusicClientTest={workspace}",
     ], cwd=ROOT, env=environment, check=True)
