@@ -173,6 +173,25 @@ class PlayerDamageTrackerTest {
 	}
 
 	@Test
+	void lateHealthSyncDuringOneContinuousAnimationReplacesTheEstimateOnce() {
+		tracker.update(self, world, 1);
+		playerHit(2);
+		for (int tick = 3; tick <= 9; tick++) {
+			self.hurtTime--;
+			if (tick == 9) self.setHealth(13f);
+			tracker.update(self, world, tick);
+		}
+		assertEquals(7, tracker.getRecentDamageHp());
+		assertTrue(tracker.receivedThisTick());
+		assertTrue(tracker.isTriggered());
+		self.hurtTime--;
+		self.setHealth(10f);
+		tracker.update(self, world, 10);
+		assertEquals(7, tracker.getRecentDamageHp());
+		assertFalse(tracker.receivedThisTick());
+	}
+
+	@Test
 	void lateLossCannotInflateAnOldMaskedHit() {
 		tracker.update(self, world, 1);
 		playerHit(2);

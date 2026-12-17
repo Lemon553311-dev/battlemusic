@@ -131,14 +131,15 @@ public class PlayerDamageTracker {
 		boolean hit = hurt > lastHurtTime || source != Source.UNKNOWN;
 		float hpLoss = Math.max(0f, lastSelfHealth - cur);
 		float absorptionLoss = Math.max(0f, lastAbsorption - absorption);
+		if (pendingHit != null && pendingHit.hurt && hurt == lastHurtTime - 1) {
+			pendingHit.countdownTicks++;
+		}
 		if (hit || hpLoss > 0 || absorptionLoss > 0) {
-			// Absorption is tracked entity data. It can lag behind the damage
-			// packet by several frames. Only reconcile a late decrease against
-			// a still-playing, masked hit that had absorption when it landed.
+			// Health can trail a player hit by several ticks. Only replace a
+			// provisional estimate while the same hurt animation has counted
+			// down continuously. Absorption sync has its own mask as evidence.
 			if (pendingHit != null && now - pendingHit.tick > SYNC_TICKS
-					&& !(pendingHit.maskedByAbsorption && pendingHit.attributed && !hit
-					&& hpLoss == 0 && absorptionLoss > 0 && pendingHit.absorption == 0
-					&& pendingHit.health == 0)) {
+					&& (hit || !pendingHit.matchesLateLoss(now, hpLoss, absorptionLoss))) {
 				pendingHit = null;
 			}
 			BattleMusicClient.debug("Damage tick {}: source={} hurt={} HP={} (-{}) absorption={} (-{})",
@@ -344,12 +345,19 @@ public class PlayerDamageTracker {
 		boolean attributed;
 		boolean maskedByAbsorption;
 		boolean allowLateSwing;
+		int countdownTicks;
 		float health;
 		float absorption;
 		double amount;
 
 		DmgEvent(long tick) {
 			this.tick = tick;
+		}
+
+		boolean matchesLateLoss(long now, float hpLoss, float absorptionLoss) {
+			if (!attributed || health != 0 || absorption != 0) return false;
+			if (maskedByAbsorption) return hpLoss == 0 && absorptionLoss > 0;
+			return hpLoss > 0 && absorptionLoss == 0 && countdownTicks == now - tick;
 		}
 	}
 }
