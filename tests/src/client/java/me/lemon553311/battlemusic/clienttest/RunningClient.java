@@ -467,12 +467,14 @@ final class RunningClient {
 	}
 
 	private void captureTab(Path png, String tab) throws Exception {
-		// Park Minecraft's test cursor above the tabs so hover text never
-		// obscures the controls. Leave the host pointer untouched.
+		// Keep the test cursor off the controls. Cloth computes the + and -
+		// hitboxes only while the pointer is inside the scrolling list, so
+		// park it in the empty space below the boss IDs for those captures.
 		long before = onClient(() -> {
 			Object mouse = read(minecraft, "mouseHandler");
 			field(mouse, "xpos").setDouble(mouse, 8);
-			field(mouse, "ypos").setDouble(mouse, 8);
+			double height = ((Number) call(call(minecraft, "getWindow"), "getHeight")).doubleValue();
+			field(mouse, "ypos").setDouble(mouse, tab.equals("Bosses") ? height * 0.7 : 8);
 			return ticks();
 		});
 		await("render " + tab, 10, () -> ticks() >= before + 6
@@ -492,6 +494,7 @@ final class RunningClient {
 
 	private void clickBossList(int offset) throws Exception {
 		Object rectangle = read(read(entry("Extra boss entity IDs"), "labelWidget"), "rectangle");
+		require(((Number) read(rectangle, "width")).intValue() > 0, "Cloth did not lay out the boss ID buttons");
 		double x = ((Number) read(rectangle, "x")).doubleValue() + offset;
 		double y = ((Number) read(rectangle, "y")).doubleValue() + 8;
 		Object list = read(screen(), "listWidget");
