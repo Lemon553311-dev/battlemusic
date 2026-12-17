@@ -282,6 +282,8 @@ def launch(target, workspace):
     game = workspace / "client"
     config = game / "config"
     config.mkdir(parents=True)
+    # Fit the expanded song controls in one frame on the private 1280x720 display.
+    (game / "options.txt").write_text("overrideWidth:1260\noverrideHeight:710\nguiScale:2\n")
     (config / "battlemusic.json").write_text(json.dumps({
         "enabled": False,
         "debug": True,

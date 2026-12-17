@@ -65,13 +65,13 @@ final class ClientScenarios {
 		Path heavy = root.resolve("Heavy Battle/heavy.ogg");
 		Path heldRegular = workspace.resolve("held-regular.ogg");
 		Path heldHeavy = workspace.resolve("held-heavy.ogg");
-		toggle("Chat warnings", "chatWarnings", true, false);
+		toggle("Setup and error warnings in chat", "chatWarnings", true, false);
 		Files.move(heavy, heldHeavy);
 		Files.move(regular, heldRegular);
 		try {
 			quietForTicks(audio.count(), 25, "missing songs triggered playback");
 			require(client.onClient(() -> client.notices("No music found!").isEmpty()), "Warning while muted");
-			toggle("Chat warnings", "chatWarnings", false, true);
+			toggle("Setup and error warnings in chat", "chatWarnings", false, true);
 			client.await("the empty library tutorial in chat", 10, () -> !client.notices("No music found!").isEmpty());
 			client.onClient(() -> {
 				Object message = client.notices("No music found!").get(0);
@@ -120,11 +120,11 @@ final class ClientScenarios {
 		server.command("summon minecraft:ravager 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the Ravager", 15, () -> client.livingEntities("Ravager").size() == 1);
 		quietForTicks(start, 20, "a disabled mini-boss started music");
-		toggle("Treat sub-bosses as bosses", "includeMiniBosses", false, true);
+		toggle("Treat mini-bosses as bosses", "includeMiniBosses", false, true);
 		RecordingAudioLine mini = awaitTrack("heavy.ogg", start);
 		server.command("kill @e[type=minecraft:ravager]");
 		awaitClosed(mini);
-		toggle("Treat sub-bosses as bosses", "includeMiniBosses", true, false);
+		toggle("Treat mini-bosses as bosses", "includeMiniBosses", true, false);
 
 		server.command("summon minecraft:cow 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the configured custom boss", 15, () -> client.livingEntities("Cow").size() == 1);
@@ -228,8 +228,8 @@ final class ClientScenarios {
 		report.observe("live full-volume peak=" + regular.lastPeak());
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(regular);
-		client.verifyAllSettingsWidgets();
-		report.observe("verified all 9 Cloth Config tabs and widget entry types");
+		client.verifyAllSettingsWidgets(workspace);
+		report.observe("captured all 7 tabs, both Seek Mode states and a newly focused boss ID field");
 	}
 
 	private Object activeWarning() throws Exception {
@@ -424,6 +424,21 @@ final class ClientScenarios {
 		awaitTotems(0);
 		heal();
 
+		// Isolate a real last-spare alert without any qualifying combat trigger.
+		server.command("clear @a", "give @a minecraft:totem_of_undying 2");
+		awaitTotems(2);
+		client.await("an equipped totem outside combat", 10, () -> !mainHandEmpty());
+		int cue = audio.cues.size();
+		server.command("effect give @a minecraft:instant_damage 1 2 true");
+		awaitTotems(1);
+		expectFlash("one_totem.png", 12, 24);
+		checkCue(cue);
+		quietForTicks(start, 15, "A standalone warning entered combat");
+		report.observe(client.onClient(() -> "totem outside combat, cue only: " + client.snapshot()));
+		server.command("effect clear @a", "clear @a minecraft:totem_of_undying");
+		awaitTotems(0);
+		heal();
+
 		// When low HP and the last spare coincide, prefer the totem image. Either image
 		// should still work on its own and the shared sound must play exactly once.
 		Path root = client.onClient(() -> (Path) call(client.library(), "getRootFolder"));
@@ -473,6 +488,8 @@ final class ClientScenarios {
 	}
 
 	private void testPvp() throws Exception {
+		// Only the regular fixture has a split. The selected Heavy pool must still play.
+		toggle("Seek Mode", "seekMode", false, true);
 		int start = audio.count();
 		server.command("tag @a add subject", "spawnpoint @a 0 100 0");
 		try (Opponent opponent = new Opponent(workspace)) {
@@ -517,6 +534,7 @@ final class ClientScenarios {
 			server.command("effect clear @a[tag=subject]", "kick @a[tag=!subject] Duel complete");
 		}
 		client.await("opponent to leave", 20, () -> client.livingEntities("RemotePlayer").isEmpty());
+		toggle("Seek Mode", "seekMode", true, false);
 		heal();
 	}
 

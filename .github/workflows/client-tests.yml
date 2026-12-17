@@ -98,6 +98,14 @@ jobs:
           path: ~/.gradle/caches/fabric-loom/assets
           key: ${{ steps.assets.outputs.cache-primary-key }}
 
+      - name: Upload in-game settings screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: settings-${{ matrix.target }}
+          if-no-files-found: error
+          path: build/client-tests/*/*/settings/*.png
+
       - name: Upload scenario reports, state snapshots and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -35,6 +35,7 @@ directly from the test sources so a suite missing everywhere fails the gate. Eac
 The latter writes a scenario table to the job summary. Download the
 matching artifacts even on success.
 
+- **Download `settings-<target>` for in-game screenshots**. Each archive contains PNGs of the seven Cloth Config tabs, including an expanded song, a second view with Seek Mode enabled and the new entity ID row. These use the test world's settings and songs. Captures run on the private Xvfb display before the opponent joins.
 - `unit-tests-<target>` includes JUnit XML and the Gradle HTML report.
 - `client-tests-<target>` includes `results.xml`, `results.md`, the incremental
   `events.tsv`, Gradle output, client and server logs, and the saved config.
@@ -68,8 +69,8 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | Song controls and recovery | Weight zero and invalid Vorbis force fallback, the failed track links to the music folder and latest.log, file replacement restores eligibility, start offset and live volume changes reach PCM |
 | Warning files | The public tab has all ten controls and a folder action targeting the music root. Empty files stay quiet in chat and in game. Bad PNG and Ogg replacements generate chat warnings. A corrupt PNG allows sound. Muting the playing cue silences the remaining samples. A corrupt Ogg allows images. A replacement PNG flashes for the configured duration with sound muted. Disabling the feature suppresses both outputs. |
 | Low HP warning | A health drop causes Heavy, loads the replacement landscape PNG and plays exactly one imported cue at half volume. The flash expires and healing leaves Heavy latched. |
-| One totem warning | A manual move near nonlethal damage stays quiet. Real lethal hits consume equipped totems with one spare. Both triggers select the totem image when present, fall back to low HP and play one cue. |
-| PvP | A second client joins the same server, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout. Strength II hits then meet the default threshold through ordinary health and absorption independently |
+| One totem warning | A manual move near nonlethal damage stays quiet. A lethal hit outside combat produces a warning with no battle channel. Real lethal hits in combat consume equipped totems with one spare and start audible Heavy playback. Both triggers select the totem image when present, fall back to low HP and play one cue. |
+| PvP | With Seek Mode enabled, a second client joins the same server, a Heavy file without a split plays from the selected pool, hits accumulate to threshold, another hit refreshes the timer and playback stops after timeout. Strength II hits then meet the default threshold through ordinary health and absorption independently |
 | Death and respawn | The death hold keeps audio open until a new player replaces the old one and the old line flushes |
 | Invalid seek | An unrelated settings change saves via the real Cloth button despite a stale split and preserves a fractional song weight. An out-of-range timestamp is rejected during playback, the invalid timestamp and empty-pool messages appear in chat and the valid file stays playable |
 | Seek and disconnect | The first section loops at 440 Hz, escalation flushes once and loops at 880 Hz on the same line, disabling in a 30-second fade clears resume, then disconnect clears both channels without draining or restarting |

@@ -8,6 +8,9 @@ import me.shedaniel.clothconfig2.api.ConfigCategory;
 import me.shedaniel.clothconfig2.api.ConfigEntryBuilder;
 import me.shedaniel.clothconfig2.api.AbstractConfigListEntry;
 import me.shedaniel.clothconfig2.impl.builders.IntSliderBuilder;
+import me.shedaniel.clothconfig2.gui.entries.StringListEntry;
+import me.shedaniel.clothconfig2.gui.entries.StringListListEntry;
+import net.minecraft.client.gui.components.EditBox;
 import me.lemon553311.battlemusic.audio.MusicChannel;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
 
@@ -73,6 +76,8 @@ public final class ClothConfigScreen {
 
 		ConfigEntryBuilder eb = builder.entryBuilder();
 
+		buildSongsCategory(builder, eb, c);
+
 		// General
 		ConfigCategory general = builder.getOrCreateCategory(txt("General"));
 		if (c.usingRecoveryDefaults()) {
@@ -85,9 +90,9 @@ public final class ClothConfigScreen {
 				.setTooltip(txt("Master on/off switch for the whole mod."))
 				.setSaveConsumer(v -> c.enabled = v)
 				.build());
-		general.addEntry(eb.startBooleanToggle(txt("Chat warnings"), c.chatWarnings)
+		general.addEntry(eb.startBooleanToggle(txt("Setup and error warnings in chat"), c.chatWarnings)
 				.setDefaultValue(true)
-				.setTooltip(txt("Show local setup and playback tips in chat. This does not affect Warning cues or the game log."))
+				.setTooltip(txt("Show setup tips, missing files and playback errors in your chat. Warning cues and logging stay independent."))
 				.setSaveConsumer(v -> c.chatWarnings = v)
 				.build());
 		general.addEntry(eb.startBooleanToggle(txt("Debug logging"), c.debug)
@@ -96,8 +101,6 @@ public final class ClothConfigScreen {
 				.setSaveConsumer(v -> c.debug = v)
 				.build());
 
-		// ---- Songs tab ----
-		buildSongsCategory(builder, eb, c);
 		buildWarningCategory(builder, eb, c);
 
 		// Detection
@@ -152,11 +155,12 @@ public final class ClothConfigScreen {
 				.build());
 
 		// Heavy battle
-		ConfigCategory heavy = builder.getOrCreateCategory(txt("Heavy Battle"));
+		ConfigCategory heavy = builder.getOrCreateCategory(txt("Heavy Battle & PvP"));
+		heading(heavy, eb, "Heavy Battle");
 		heavy.addEntry(roundedSlider(eb, "Heavy HP threshold", c.heavyHealthThreshold, 0, 40,
 				v -> c.heavyHealthThreshold = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
-				.setTooltip(txt("At or below this health, the music switches to heavy battle. 2 HP = 1 heart, so 6 HP = 3 hearts."))
+				.setTooltip(txt("At or below this health, a mob battle becomes Heavy. Low health alone does not start a fight."))
 				.build());
 		heavy.addEntry(roundedSlider(eb, "Aggroed mobs to force heavy", c.heavyAggroMobCount, 1, 50,
 				v -> c.heavyAggroMobCount = v).setDefaultValue(15)
@@ -170,28 +174,29 @@ public final class ClothConfigScreen {
 				.build());
 
 		// PvP combat trigger
-		ConfigCategory playerCombat = builder.getOrCreateCategory(txt("PvP Combat"));
-		playerCombat.addEntry(eb.startBooleanToggle(txt("PvP trigger enabled"), c.playerDamageTriggerEnabled)
+		heading(heavy, eb, "PvP Combat");
+		heavy.addEntry(eb.startTextDescription(txt("Take enough damage from players within the time window to start your selected pool. PvP ignores Seek Mode.")).build());
+		heavy.addEntry(eb.startBooleanToggle(txt("Enable PvP music"), c.playerDamageTriggerEnabled)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, taking a burst of damage from ANOTHER PLAYER forces heavy battle (and can start one), even with no mobs around. Great for PvP."))
+				.setTooltip(txt("Player damage can start music even when no mobs are nearby. Damage you deal does not count."))
 				.setSaveConsumer(v -> c.playerDamageTriggerEnabled = v)
 				.build());
-		playerCombat.addEntry(roundedSlider(eb, "PvP damage to trigger heavy", c.playerDamageThresholdHp, 1, 40,
+		heavy.addEntry(roundedSlider(eb, "Damage required to trigger PvP music", c.playerDamageThresholdHp, 1, 40,
 				v -> c.playerDamageThresholdHp = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
-				.setTooltip(txt("How much damage you must take from another player within the window to force heavy battle. 2 HP = 1 heart, so 6 HP = 3 hearts."))
+				.setTooltip(txt("Total damage taken from players during the rolling window, including damage absorbed by extra hearts."))
 				.build());
-		playerCombat.addEntry(eb.startDoubleField(txt("PvP damage window (seconds)"), c.playerDamageWindowSeconds)
+		heavy.addEntry(eb.startDoubleField(txt("Damage accumulation window (seconds)"), c.playerDamageWindowSeconds)
 				.setDefaultValue(5.0).setMin(0.5).setMax(60.0)
-				.setTooltip(txt("Rolling window over which PvP damage you take is summed toward the trigger."))
+				.setTooltip(txt("Hits older than this stop counting toward the threshold."))
 				.setSaveConsumer(v -> c.playerDamageWindowSeconds = v)
 				.build());
-		playerCombat.addEntry(eb.startDoubleField(txt("Combat timeout (seconds)"), c.playerCombatTimeoutSeconds)
+		heavy.addEntry(eb.startDoubleField(txt("PvP combat timeout (seconds)"), c.playerCombatTimeoutSeconds)
 				.setDefaultValue(15.0).setMin(1.0).setMax(600.0)
-				.setTooltip(txt("How long PvP music keeps playing after the last hit from another player. It refreshes on every hit, so an active fight never cuts out, and the music ends this many calm seconds after the fight. This is the MAIN control for how long PvP music lingers, lower it for a snappier stop."))
+				.setTooltip(txt("Each hit from a player restarts this timer. When it runs out, PvP music fades unless another fight is active."))
 				.setSaveConsumer(v -> c.playerCombatTimeoutSeconds = v)
 				.build());
-		playerCombat.addEntry(eb.startEnumSelector(txt("PvP music pool"),
+		heavy.addEntry(eb.startEnumSelector(txt("Music used during PvP"),
 						BattleMusicConfig.PvpMusicPool.class,
 						c.playerCombatMusicPool == null ? BattleMusicConfig.PvpMusicPool.HEAVY : c.playerCombatMusicPool)
 				.setDefaultValue(BattleMusicConfig.PvpMusicPool.HEAVY)
@@ -204,9 +209,7 @@ public final class ClothConfigScreen {
 						default: return txt("Heavy Battle pool");
 					}
 				})
-				.setTooltip(txt("Chooses the folder for a PvP start in Heavy Playlist mode. In Seek Mode, "
-						+ "Heavy starts at the seek point. Regular and Both start in the Regular section. "
-						+ "Bosses and swarms can still force Heavy. Low HP alone does not escalate a Regular or Both PvP start."))
+				.setTooltip(txt("Play full tracks from the selected pool using Start at. Seek Mode splits are ignored, even for Heavy Battle."))
 				.setSaveConsumer(v -> c.playerCombatMusicPool = v)
 				.build());
 
@@ -216,19 +219,18 @@ public final class ClothConfigScreen {
 				v -> c.bossRadius = v).setDefaultValue(48)
 				.setTooltip(txt("Detection radius used for bosses (Warden, Ender Dragon, Wither, etc.). Bosses force heavy battle."))
 				.build());
-		boss.addEntry(eb.startStrList(txt("Extra boss entity IDs"), new ArrayList<>(c.extraBossIds))
-				.setDefaultValue(new ArrayList<>())
-				.setTooltip(txt("Extra boss entity ids beyond the built-ins, e.g. minecraft:elder_guardian."))
-				.setSaveConsumer(v -> c.extraBossIds = new ArrayList<>(v))
-				.build());
-		boss.addEntry(eb.startBooleanToggle(txt("Treat sub-bosses as bosses"), c.includeMiniBosses)
+		boss.addEntry(eb.startBooleanToggle(txt("Treat mini-bosses as bosses"), c.includeMiniBosses)
 				.setDefaultValue(true)
 				.setTooltip(txt("When on, Elder Guardian, Ravager, Evoker and Piglin Brute count as bosses: any one nearby forces heavy battle using the boss radius."))
 				.setSaveConsumer(v -> c.includeMiniBosses = v)
 				.build());
 
+		boss.addEntry(eb.startTextDescription(txt("Use + to add an entity ID. Select a row and press − to remove it.")).build());
+		boss.addEntry(new BossIds(c));
+
 		// Fades & timing
-		ConfigCategory fades = builder.getOrCreateCategory(txt("Fades & Timing"));
+		ConfigCategory fades = builder.getOrCreateCategory(txt("Playback Behaviour"));
+		heading(fades, eb, "Fades & Timing");
 		fades.addEntry(eb.startDoubleField(txt("Fade-out delay (seconds)"), c.fadeOutDelaySeconds)
 				.setDefaultValue(7.0).setMin(0.0).setMax(600.0)
 				.setTooltip(txt("How long after the last aggro leaves before the music begins fading out."))
@@ -246,18 +248,18 @@ public final class ClothConfigScreen {
 				.build());
 
 		// Battle resume ("continue the heat")
-		ConfigCategory resume = builder.getOrCreateCategory(txt("Battle Resume"));
-		resume.addEntry(eb.startBooleanToggle(txt("Resume enabled"), c.battleResumeEnabled)
+		heading(fades, eb, "Battle Resume");
+		fades.addEntry(eb.startBooleanToggle(txt("Resume enabled"), c.battleResumeEnabled)
 				.setDefaultValue(true)
 				.setTooltip(txt("When on, a battle that starts soon after the last one continues the track where it faded out, instead of restarting from the beginning."))
 				.setSaveConsumer(v -> c.battleResumeEnabled = v)
 				.build());
-		resume.addEntry(eb.startDoubleField(txt("Resume window (seconds)"), c.resumeWithinSeconds)
+		fades.addEntry(eb.startDoubleField(txt("Resume window (seconds)"), c.resumeWithinSeconds)
 				.setDefaultValue(30.0).setMin(0.0).setMax(600.0)
 				.setTooltip(txt("If a new battle begins within this many seconds of the previous one ending, the track continues where it left off. After this window, a fresh track plays from the start."))
 				.setSaveConsumer(v -> c.resumeWithinSeconds = v)
 				.build());
-		resume.addEntry(roundedSlider(eb, "Resume-window mobs to continue", c.resumeAggroMobCount, 1, 50,
+		fades.addEntry(roundedSlider(eb, "Resume-window mobs to continue", c.resumeAggroMobCount, 1, 50,
 				v -> c.resumeAggroMobCount = v).setDefaultValue(3)
 				.setTooltip(txt("While inside the resume window, this many aggroed mobs is enough to re-start a battle, instead of the normal 'Aggroed mobs to start battle'. Lets the adrenaline keep going with fewer mobs right after a fight."))
 				.build());
@@ -280,7 +282,7 @@ public final class ClothConfigScreen {
 				.setSaveConsumer(v -> c.warningCuesEnabled = v).build());
 
 		tab.addEntry(eb.startTextDescription(txt("Replace the empty files directly in battlemusic. "
-				+ "Keep the exact names below. Leave a file empty to skip it. Your changes apply on the next warning."))
+				+ "Keep the exact names below. Leave a file empty to skip it."))
 				.build());
 		MusicLibrary library = BattleMusicClient.library();
 		if (library != null) {
@@ -293,11 +295,11 @@ public final class ClothConfigScreen {
 		tab.addEntry(eb.startBooleanToggle(txt("Low HP warning"), c.lowHpWarning)
 				.setDefaultValue(true)
 				.setTooltip(txt("Triggers when low health starts or escalates a Heavy battle. "
-						+ "Set the Heavy HP threshold in the Heavy Battle tab."))
+						+ "Set the Heavy HP threshold under Heavy Battle & PvP."))
 				.setSaveConsumer(v -> c.lowHpWarning = v).build());
 		tab.addEntry(eb.startBooleanToggle(txt("One totem left warning"), c.oneTotemWarning)
 				.setDefaultValue(true)
-				.setTooltip(txt("Triggers when taking damage drops your totem count from two to one."))
+				.setTooltip(txt("Triggers when using a totem leaves you with one spare, even outside combat."))
 				.setSaveConsumer(v -> c.oneTotemWarning = v).build());
 
 		tab.addEntry(eb.startIntSlider(txt("Cue volume"), c.warningVolumePercent, 0, 100)
@@ -332,133 +334,140 @@ public final class ClothConfigScreen {
 				.setSaveConsumer(v -> c.warningFadeSeconds = v).build());
 	}
 
-	// ===== Songs tab =====
+	// Cloth normally draws an underline only on the selected row. Use Minecraft's
+	// bordered fields, and insert directly under + so new rows are always in view.
+	private static final class BossIds extends StringListListEntry {
+		private StringListCell added;
+
+		BossIds(BattleMusicConfig c) {
+			super(txt("Extra boss entity IDs"), new ArrayList<>(c.extraBossIds), true,
+					() -> Optional.of(new Component[]{txt("Add a mob by its registry ID, for example minecraft:elder_guardian.")}),
+					values -> {
+						c.extraBossIds = new ArrayList<>();
+						for (String id : values) if (!id.trim().isEmpty()) c.extraBossIds.add(id.trim());
+					}, ArrayList::new, txt("Reset"), false, true, true);
+			for (StringListCell cell : cells) decorate(cell);
+			setCreateNewInstance(list -> {
+				added = new StringListCell("", list);
+				decorate(added);
+				return added;
+			});
+			setAddTooltip(txt("Add entity ID"));
+			setRemoveTooltip(txt("Remove selected entity ID"));
+		}
+
+		private void decorate(StringListCell cell) {
+			EditBox input = (EditBox) cell.children().get(0);
+			input.setBordered(true);
+			//? if >=1.20 {
+			input.setHint(txt("minecraft:entity_id"));
+			//?} else {
+			/*input.setSuggestion(input.getValue().isEmpty() ? "minecraft:entity_id" : null);
+			input.setResponder(value -> input.setSuggestion(value.isEmpty() ? "minecraft:entity_id" : null));
+			*///?}
+		}
+
+		@Override
+		public void updateSelected(boolean selected) {
+			// Wait until the + click has finished assigning focus to the header.
+			if (added != null && selected) {
+				setFocused(added);
+				added.setFocused(added.children().get(0));
+				added = null;
+			}
+			super.updateSelected(selected);
+		}
+	}
+
+	private static void heading(ConfigCategory tab, ConfigEntryBuilder eb, String label) {
+		tab.addEntry(eb.startTextDescription(txt(label).withStyle(s -> s.withColor(ChatFormatting.GOLD).withBold(true))).build());
+	}
 
 	private static void buildSongsCategory(ConfigBuilder builder, ConfigEntryBuilder eb, BattleMusicConfig c) {
 		ConfigCategory songs = builder.getOrCreateCategory(txt("Songs"));
-		songs.addEntry(eb.startBooleanToggle(txt("Seek Mode"), c.seekMode)
-				.setDefaultValue(false)
-				.setTooltip(txt("Pick one configured track from either folder. Regular loops before the seek "
-						+ "point, and Heavy loops from that point to the end. Changes apply on the next battle."))
-				.setSaveConsumer(v -> c.seekMode = v)
-				.build());
 		MusicLibrary lib = BattleMusicClient.library();
 		if (lib == null) {
-			songs.addEntry(eb.startTextDescription(
-					txt("Music library unavailable.").withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-					.build());
+			songs.addEntry(eb.startTextDescription(txt("Music library unavailable.")).build());
 			return;
 		}
+		lib.rescanIfChanged();
+		songs.addEntry(eb.startTextDescription(ClientChat.fileLink(lib.getRootFolder(), "[ Open music folder ]")
+				.append(txt("   Add Ogg Vorbis files to either playlist.").withStyle(s -> s.withColor(ChatFormatting.WHITE).withUnderlined(false)))).build());
 
-		// so new files show up the moment the screen opens
-		lib.rescan();
+		AbstractConfigListEntry<Boolean> seek = eb.startBooleanToggle(txt("Seek Mode"), c.seekMode)
+				.setDefaultValue(false)
+				.setTooltip(txt("Off uses separate playlists. On picks a song with a Heavy timestamp from either folder. "
+						+ "The Heavy section loops until the battle ends, even after you heal. PvP always plays full tracks."))
+				.setSaveConsumer(v -> c.seekMode = v).build();
+		songs.addEntry(seek);
+		songs.addEntry(eb.startTextDescription(txt("With Seek Mode on, one song covers both phases. "
+				+ "Regular loops before the timestamp. Heavy jumps there and loops to the end. PvP skips the split.")).build());
 
-		songs.addEntry(eb.startTextDescription(txt(
-				"Per-song and per-folder controls for every track. Volumes are %, "
-				+ "100% = unchanged. Frequency sets how often a track is picked. Seek Mode uses a "
-				+ "shared pool of songs with a Heavy starts at timestamp. Click Save to apply.")
-				.withStyle(s -> s.withColor(ChatFormatting.GRAY)))
-				.build());
-
-		// the path is a clickable link that opens the folder in the OS file browser
-		// (vanilla OPEN_FILE click event; sealed record API from 1.21.5)
-		final String musicFolderPath = lib.getRootFolder().toAbsolutePath().toString();
-		songs.addEntry(eb.startTextDescription(
-				txt("\uD83D\uDCC1 Music folder: ").withStyle(s -> s.withColor(ChatFormatting.GRAY))
-						.append(ClientChat.fileLink(lib.getRootFolder(), musicFolderPath)))
-				.build());
-
-		// Per-folder volume.
-		songs.addEntry(roundedSlider(eb, "Regular Battle folder volume", c.regularFolderVolume * 100, 0, 200,
-				v -> c.regularFolderVolume = v / 100.0).setDefaultValue(100)
-				.setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Volume for the whole Regular Battle folder. Multiplies with each song's own volume."))
-				.build());
-		songs.addEntry(roundedSlider(eb, "Heavy Battle folder volume", c.heavyFolderVolume * 100, 0, 200,
-				v -> c.heavyFolderVolume = v / 100.0).setDefaultValue(100)
-				.setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Volume for the whole Heavy Battle folder. Multiplies with each song's own volume."))
-				.build());
-
-		addFolderSongs(songs, eb, c, lib, "Regular Battle", lib.regularTracks());
-		addFolderSongs(songs, eb, c, lib, "Heavy Battle", lib.heavyTracks());
+		addFolderSongs(songs, eb, c, lib, false, seek);
+		addFolderSongs(songs, eb, c, lib, true, seek);
 	}
 
 	private static void addFolderSongs(ConfigCategory songs, ConfigEntryBuilder eb, BattleMusicConfig c,
-			MusicLibrary lib, String folderLabel, List<Path> tracks) {
-		songs.addEntry(eb.startTextDescription(
-				txt("\u2500\u2500 " + folderLabel + " (" + tracks.size() + ") \u2500\u2500")
-						.withStyle(s -> s.withColor(ChatFormatting.GOLD)))
+			MusicLibrary lib, boolean heavy, AbstractConfigListEntry<Boolean> seek) {
+		String folder = heavy ? MusicLibrary.HEAVY_DIR : MusicLibrary.REGULAR_DIR;
+		List<Path> tracks = heavy ? lib.heavyTracks() : lib.regularTracks();
+		heading(songs, eb, folder + "   ·   " + tracks.size() + (tracks.size() == 1 ? " song" : " songs"));
+		songs.addEntry(roundedSlider(eb, folder + " folder volume",
+				(heavy ? c.heavyFolderVolume : c.regularFolderVolume) * 100, 0, 200,
+				v -> {
+					if (heavy) c.heavyFolderVolume = v / 100.0;
+					else c.regularFolderVolume = v / 100.0;
+				}).setDefaultValue(100)
+				.setTextGetter(v -> txt(v + "%"))
+				.setTooltip(txt("Multiplies the volume of every song in this folder. 100% keeps the original level."))
 				.build());
-
 		if (tracks.isEmpty()) {
-			songs.addEntry(eb.startTextDescription(
-					txt("No .ogg files in this folder yet.").withStyle(s -> s.withColor(ChatFormatting.DARK_GRAY)))
-					.build());
-			return;
+			songs.addEntry(eb.startTextDescription(txt("Empty   ").withStyle(s -> s.withColor(ChatFormatting.GRAY))
+					.append(ClientChat.fileLink(lib.getRootFolder().resolve(folder), "[ Open " + folder + " ]"))).build());
 		}
-
-		// total saved weight, for the approximate % readout
-		double folderTotal = 0.0;
-		for (Path p : tracks) folderTotal += savedWeight(c, lib.keyFor(p));
-		final double folderTotalAtOpen = folderTotal;
-
 		for (Path path : tracks) {
-
-			final String key = lib.keyFor(path);
-			final String fileName = path.getFileName().toString();
-			final double savedVol = savedVolume(c, key);
-			final double savedStartSec = savedStart(c, key);
-			final double savedW = savedWeight(c, key);
-
+			String key = lib.keyFor(path);
 			List<AbstractConfigListEntry> kids = new ArrayList<>();
-
-
-			// Per-song volume.
-			kids.add(roundedSlider(eb, "Volume", savedVol * 100, 0, 200,
+			kids.add(roundedSlider(eb, "Volume", savedVolume(c, key) * 100, 0, 200,
 					v -> setting(c, key).volume = v / 100.0).setDefaultValue(100)
 					.setTextGetter(v -> txt(v + "%"))
-					.setTooltip(txt("This track's volume. Multiplies with the folder volume. 100% = unchanged, >100% boosts a quiet track."))
-					.build());
+					.setTooltip(txt("Adjust this song on top of the folder volume.")).build());
+			kids.add(roundedSlider(eb, "Frequency", savedWeight(c, key), 0, 100,
+					v -> setting(c, key).weight = v).setDefaultValue(50)
+					.setTextGetter(v -> txt(v == 0 ? "Never" : "Weight " + v))
+					.setTooltip(txt("Twice the weight means twice the chance of selection. Zero excludes the song. "
+							+ "Seek Mode compares songs with timestamps across both folders.")).build());
 
-			// Start at (seconds).
-			kids.add(eb.startDoubleField(txt("Start at (seconds)"), savedStartSec)
-					.setDefaultValue(0.0).setMin(0.0).setMax(100000.0)
-					.setTooltip(txt("Heavy Playlist only. Seconds into the track where fresh playback starts. "
-							+ "0 = from the beginning."))
-					.setSaveConsumer(SettingInputs.onChange(savedStartSec, v -> setting(c, key).startSeconds = v))
+			String start = SettingInputs.timestamp(savedStart(c, key));
+			kids.add(eb.startStrField(txt("Start at (m:ss)"), start)
+					.setDefaultValue("0:00")
+					.setTooltip(txt("Start full tracks here, including PvP. Use 0:00 for the beginning or a time like 3:12.5."))
+					.setErrorSupplier(v -> SettingInputs.startError(v).map(ClothConfigScreen::txt))
+					.setSaveConsumer(SettingInputs.onChange(start, v -> setting(c, key).startSeconds = SettingInputs.parseTimestamp(v)))
 					.build());
 
 			Double savedSeek = lib.seekSecondsFor(path);
-			String initial = savedSeek == null ? "" : savedSeek.toString();
+			String initial = savedSeek == null ? "" : SettingInputs.timestamp(savedSeek);
 			Function<String, Optional<String>> validate = SettingInputs.seekValidator(initial,
 					() -> MusicChannel.inspectTrack(path), Minecraft.getInstance()::execute);
-			kids.add(eb.startStrField(txt("Heavy starts at (seconds)"), initial)
-					.setDefaultValue("")
-					.setTooltip(txt("Seek Mode split point in seconds, for example 42.5. Clear this field "
-							+ "to exclude the song. Changes apply on the next battle."))
-					.setErrorSupplier(v -> validate.apply(v).map(ClothConfigScreen::txt))
-					.setSaveConsumer(SettingInputs.onChange(initial,
-							v -> setting(c, key).seekSeconds = SettingInputs.parseSeekPoint(v)))
-					.build());
+			StringListEntry split = new StringListEntry(txt("[Seek Mode] Heavy starts at (m:ss)"), initial,
+					txt("Reset"), () -> "", SettingInputs.onChange(initial, v -> {
+						if (seek.getValue()) setting(c, key).seekSeconds = SettingInputs.parseTimestamp(v);
+					}), () -> Optional.of(new Component[]{txt("Enable Seek Mode to set a split like 3:12 or 3:12.5. "
+							+ "Leave blank to skip this song in Seek Mode.")})) {
+				@Override public boolean isEditable() {
+					return seek.getValue() && super.isEditable();
+				}
+			};
+			split.setErrorSupplier(() -> seek.getValue() ? validate.apply(split.getValue()).map(ClothConfigScreen::txt) : Optional.empty());
+			kids.add(split);
 
-			// Frequency / pick weight, with a live normalized % readout.
-			kids.add(roundedSlider(eb, "Frequency", savedW, 0, 100,
-					v -> setting(c, key).weight = v).setDefaultValue(50)
-					.setTextGetter(v -> {
-						if (v <= 0) return txt("never");
-						double weight = v == SettingInputs.sliderPosition(savedW) ? savedW : v;
-						double denom = folderTotalAtOpen - savedW + weight;
-						double pct = denom > 0 ? (weight * 100.0 / denom) : 0.0;
-						return txt(String.format("\u2248%.0f%% of this folder", pct));
-					})
-					.setTooltip(txt("Relative selection weight. Seek Mode compares eligible songs across both "
-							+ "folders. The percentage shown here is for this folder. 0 = never plays."))
-					.build());
-
-			songs.addEntry(eb.startSubCategory(txt("\u266A " + fileName), kids)
-					.setExpanded(false)
-					.build());
+			boolean unreadable = !MusicLibrary.isPlayable(path) || !java.nio.file.Files.isReadable(path);
+			String status = unreadable ? "Unavailable" : path.toFile().length() == 0 ? "Empty"
+					: savedWeight(c, key) == 0 ? "Off" : null;
+			MutableComponent label = txt("♪ " + path.getFileName());
+			if (status != null) label.append(txt("   " + status).withStyle(s -> s.withColor(ChatFormatting.RED)));
+			songs.addEntry(eb.startSubCategory(label, kids).setExpanded(false).build());
 		}
 	}
 
