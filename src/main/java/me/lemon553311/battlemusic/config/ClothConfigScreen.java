@@ -257,12 +257,12 @@ public final class ClothConfigScreen {
 				.build());
 		fades.addEntry(eb.startDoubleField(txt("Resume window (seconds)"), c.resumeWithinSeconds)
 				.setDefaultValue(30.0).setMin(0.0).setMax(600.0)
-				.setTooltip(txt("If a new battle begins within this many seconds of the previous one ending, the track continues where it left off. After this window, a fresh track plays from the start."))
+				.setTooltip(txt("Time from the start of fade-out to resume a song. If it finishes, the lower mob threshold still applies and a new song plays."))
 				.setSaveConsumer(v -> c.resumeWithinSeconds = v)
 				.build());
 		fades.addEntry(roundedSlider(eb, "Resume-window mobs to continue", c.resumeAggroMobCount, 1, 50,
 				v -> c.resumeAggroMobCount = v).setDefaultValue(3)
-				.setTooltip(txt("While inside the resume window, this many aggroed mobs is enough to re-start a battle, instead of the normal 'Aggroed mobs to start battle'. Lets the adrenaline keep going with fewer mobs right after a fight."))
+				.setTooltip(txt("After a mob or boss fight, this many attackers can restart music during the resume window. This setting can only lower the usual threshold."))
 				.build());
 
 		return builder.build();

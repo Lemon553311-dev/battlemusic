@@ -30,6 +30,10 @@ public class Entity {
 		return x;
 	}
 
+	public float getBbWidth() {
+		return 0.6F;
+	}
+
 	public double getY() {
 		return y;
 	}

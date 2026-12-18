@@ -3,6 +3,8 @@ package me.lemon553311.battlemusic.detection;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -38,6 +40,53 @@ class AggroTrackerTest {
 		TestMobs.facePlayer(mob, player);
 		world.addEntity(mob);
 		return mob;
+	}
+
+	private Mob contactMob(String id, double x) {
+		Mob mob = hostileAt(x);
+		EntityType<?> type = new EntityType<>();
+		BuiltInRegistries.ENTITY_TYPE.register(type, id);
+		mob.setType(type);
+		return mob;
+	}
+
+	@Test
+	void nearbyHopsSustainContactCombatWithoutApproachingOrSwinging() {
+		Mob slime = contactMob("minecraft:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", -1);
+		tracker.update(player, world, 1);
+		assertEquals(0, tracker.getAggroCount(), "stationary on first sight");
+		for (int tick = 2; tick <= 202; tick++) {
+			// A vertical hop and a sideways jostle, neither closes the gap.
+			boolean hop = tick % 20 == 2;
+			slime.setPos(1, hop ? 0.1 : 0, 0);
+			cube.setPos(-1, 0, hop ? 0.1 : 0);
+			tracker.update(player, world, tick);
+			assertEquals(2, tracker.getAggroCount(), "lost contact at tick " + tick);
+		}
+		tracker.update(player, world, 203);
+		tracker.update(player, world, 300);
+		assertEquals(0, tracker.getAggroCount(), "activity must expire after jumping stops");
+	}
+
+	@Test
+	void contactRequiresTheRightSpeciesRangeAimAndVisibility() {
+		Mob far = contactMob("minecraft:slime", 3);
+		Mob zombie = contactMob("minecraft:zombie", 1);
+		Mob other = contactMob("example:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", 1);
+		cube.setYHeadRot(-90);
+		tracker.update(player, world, 1);
+		for (Mob mob : new Mob[]{far, zombie, other, cube}) mob.setPos(mob.getX(), 0.1, 0);
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount());
+		TestMobs.facePlayer(cube, player);
+		world.setClipType(net.minecraft.world.phys.HitResult.Type.BLOCK);
+		tracker.update(player, world, 3);
+		assertEquals(0, tracker.getAggroCount());
+		world.setClipType(net.minecraft.world.phys.HitResult.Type.MISS);
+		tracker.update(player, world, 4);
+		assertEquals(1, tracker.getAggroCount());
 	}
 
 	@Test

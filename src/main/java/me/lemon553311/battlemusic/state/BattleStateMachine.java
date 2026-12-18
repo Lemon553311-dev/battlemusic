@@ -82,6 +82,8 @@ public class BattleStateMachine {
 	private MusicChannel resumeChannel;
 	private Path resumeFile;
 	private long resumeFrame = -1L;
+	// A recent mob fight can restart even if its song ended during the fade.
+	private boolean mobResumeWindow;
 	private double resumeElapsedSeconds;
 	private Phase resumePhase = Phase.IDLE;
 	private Double resumeSeekSeconds;
@@ -145,7 +147,7 @@ public class BattleStateMachine {
 		}
 		if (paused) return;
 		// Use the same unpaused clock as fades and the PvP timeout.
-		if (resumeFile != null) resumeElapsedSeconds += dt;
+		if (mobResumeWindow || resumeFile != null) resumeElapsedSeconds += dt;
 
 		if (player.isDeadOrDying()) {
 			if (!playerWasDead) {
@@ -200,8 +202,8 @@ public class BattleStateMachine {
 		// inside the resume window the bar to re-start drops to resumeAggroMobCount
 		// ("adrenaline keeps going"); cold starts still need the full count
 		int mobThreshold = config.aggroMobCount;
-		if (!battleActive && config.resumeAggroMobCount <= count && count < mobThreshold && canResume()) {
-			mobThreshold = config.resumeAggroMobCount;
+		if (!battleActive && mobResumeWindow && inResumeWindow()) {
+			mobThreshold = Math.min(mobThreshold, config.resumeAggroMobCount);
 		}
 		boolean qualifies = count >= mobThreshold || count >= config.heavyAggroMobCount || boss || playerCombatHot;
 
@@ -349,7 +351,11 @@ public class BattleStateMachine {
 			eligible = both ? regular + heavy : (heavyPool ? heavy : regular);
 			if (resume) track = resumeFile;
 			else if (both) track = library.pickBoth();
-			else track = heavyPool ? library.pickHeavy(current) : library.pickRegular(current);
+			else {
+				// A non-looping song can reach its end before the fade completes.
+				Path avoid = current == null && mobResumeWindow && inResumeWindow() ? resumeFile : current;
+				track = heavyPool ? library.pickHeavy(avoid) : library.pickRegular(avoid);
+			}
 		}
 		if (track == null) {
 			// An empty Seek pool after a duel must not keep the PvP track looping.
@@ -441,6 +447,8 @@ public class BattleStateMachine {
 	private void beginFadeOut(boolean immediate) {
 		cancelPendingStart();
 		clearResumePoint();
+		mobResumeWindow = !immediate && config.battleResumeEnabled
+				&& (phase == Phase.REGULAR || phase == Phase.HEAVY);
 		if (!immediate && config.battleResumeEnabled && activeChannel != null && activeChannel.isReady()) {
 			resumeChannel = activeChannel;
 			resumeFile = activeChannel.getLoaded();
@@ -460,15 +468,18 @@ public class BattleStateMachine {
 		aggro.clear();
 	}
 
+	private boolean inResumeWindow() {
+		return config.battleResumeEnabled && resumeElapsedSeconds <= config.resumeWithinSeconds;
+	}
+
 	private boolean canResume() {
-		if (!config.battleResumeEnabled || resumeFile == null) return false;
+		if (!inResumeWindow() || resumeFile == null) return false;
 		if (resumePhase == Phase.PVP) {
 			if (phase != Phase.PVP || resumePool != pvpPool) return false;
 		} else if (config.seekMode != (resumeSeekSeconds != null)) {
 			return false;
 		}
 		return (resumeChannel != null ? resumeChannel.isReady() : resumeFrame >= 0L)
-				&& resumeElapsedSeconds <= config.resumeWithinSeconds
 				&& library.isEligible(resumeFile) && Files.isReadable(resumeFile)
 				&& (resumeSeekSeconds == null || resumeSeekSeconds.equals(library.seekSecondsFor(resumeFile)))
 				&& MusicLibrary.isSameFileVersion(resumeFile, resumeFileVersion);
@@ -482,6 +493,7 @@ public class BattleStateMachine {
 	}
 
 	private void clearResumePoint() {
+		mobResumeWindow = false;
 		resumeChannel = null;
 		resumeFile = null;
 		resumeFrame = -1L;

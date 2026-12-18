@@ -26,8 +26,9 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 # Independent contract. A new scenario is required on every target. A clean
 # process exit with missing, reordered or duplicate results is still a failure.
 SCENARIOS = (
-    "startup", "enabled-and-radius", "chat-warnings", "optional-and-custom-bosses",
-    "threshold-los-crossfade", "swarm-and-resume", "song-controls-and-recovery",
+    "startup", "vanilla-mob-registry", "enabled-and-radius", "chat-warnings", "optional-and-custom-bosses",
+    "threshold-los-crossfade", "swarm-and-resume", "resume-after-song-end", "contact-mobs",
+    "song-controls-and-recovery",
     "warning-files", "low-hp-warning", "one-totem-warning", "pvp", "death-and-respawn",
     "invalid-seek", "seek-and-disconnect",
 )

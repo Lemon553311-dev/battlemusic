@@ -95,8 +95,12 @@ public class AggroTracker {
 			return;
 		}
 
-		final double radius = config.detectionRadius;
-		final double radiusSq = radius * radius;
+		AABB area = player.getBoundingBox().inflate(config.detectionRadius);
+		evaluate(player, world, now, world.getEntities(player, area));
+	}
+
+	private void evaluate(LocalPlayer player, ClientLevel world, long now, List<Entity> nearby) {
+		final double radiusSq = config.detectionRadius * config.detectionRadius;
 		final long stickinessTicks = Math.round(config.aggroStickinessSeconds * 20.0);
 		final Vec3 playerEye = eyePos(player);
 
@@ -105,10 +109,9 @@ public class AggroTracker {
 		int aggroSignals = 0;
 
 		// one entity sweep: collect in-range mobs and note who is shooting at us
-		final AABB area = player.getBoundingBox().inflate(radius);
 		final List<Mob> mobs = new ArrayList<>();
 		final Set<Integer> rangedAttackerIds = new HashSet<>();
-		for (Entity e : world.getEntities(player, area)) {
+		for (Entity e : nearby) {
 			if (e instanceof Mob) {
 				Mob mob = (Mob) e;
 				if (mob.distanceToSqr(player) <= radiusSq) mobs.add(mob);
@@ -248,6 +251,12 @@ public class AggroTracker {
 			moveCounts = moveSq > MOVE_EPSILON_SQ;
 		}
 
+		// Slimes deal damage on contact without swinging. Each hop can renew
+		// engagement even when the mob is already as close as it can get.
+		if (!moveCounts && prev != null && inContactRange(mob, player, distSq)) {
+			double dy = pos.y - prev.y;
+			moveCounts = moveSq + dy * dy > MOVE_EPSILON_SQ;
+		}
 		boolean shooting = shootingAtUs && config.rangedAttacksCountAsEngagement;
 		//? if >=26.3 {
 		/*if (moveCounts || mob.isSwinging() || shooting) {
@@ -256,6 +265,14 @@ public class AggroTracker {
 		//?}
 			lastActiveTick.put(id, now);
 		}
+	}
+
+	private static boolean inContactRange(Mob mob, LocalPlayer player, double distSq) {
+		// Allow half a block for interpolated positions between server updates.
+		double reach = (mob.getBbWidth() + player.getBbWidth()) * 0.5 + 0.5;
+		if (distSq > reach * reach) return false;
+		String id = BossDetector.entityTypeId(mob.getType());
+		return id.equals("minecraft:slime") || id.equals("minecraft:magma_cube");
 	}
 
 	// Compare the mob's two positions against the same player position. A

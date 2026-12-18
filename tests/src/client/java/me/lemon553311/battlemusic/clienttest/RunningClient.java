@@ -154,6 +154,10 @@ final class RunningClient {
 		return read(minecraft, "player");
 	}
 
+	Object level() throws Exception {
+		return read(minecraft, "level");
+	}
+
 	long ticks() throws Exception {
 		return ((Number) read(player(), "tickCount")).longValue();
 	}
@@ -243,7 +247,7 @@ final class RunningClient {
 
 	private List<Object> entities(String simpleName, boolean livingOnly) throws Exception {
 		Object player = player();
-		Object level = read(minecraft, "level");
+		Object level = level();
 		Object box = call(call(player, "getBoundingBox"), "inflate", new Class<?>[] {double.class}, 40.0);
 		List<?> nearby = (List<?>) call(level, "getEntities",
 				new Class<?>[] {type("net.minecraft.world.entity.Entity"), box.getClass()}, player, box);
@@ -653,7 +657,7 @@ final class RunningClient {
 		}
 	}
 
-	private Class<?> type(String name) throws ClassNotFoundException {
+	Class<?> type(String name) throws ClassNotFoundException {
 		return Class.forName(name, false, mod.getClassLoader());
 	}
 

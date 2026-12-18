@@ -80,10 +80,10 @@ Warning cues start disabled on new installs. Upgrading preserves previously enab
 
 ## Music play conditions
 
-- **Regular battle** starts when a number of mobs (default 5) in the detection radius (default 25) are attacking the player.
+- **Regular battle** starts at five detected attackers within 25 blocks by default. Slimes and magma cubes can stay engaged by hopping within contact range. Aim and line-of-sight settings still apply.
 - **Heavy battle** starts for a nearby boss or swarm. Low health can also start a qualifying mob fight in Heavy or escalate a Regular fight. A totem warning can play outside combat without starting music.
 - **PvP** starts combat music after you take enough damage from another player (default 6 HP within 5 seconds). Further player hits refresh the PvP timeout (default 15 seconds). Choose Regular, Heavy or both under **Heavy Battle & PvP**. Bosses and swarms take priority.
-- Set fades and resume options under **Playback Behaviour**. After mob or boss combat ends, music waits for the fade-out delay (default 7 seconds). PvP-only fights begin fading when their timeout expires.
+- Set fades and resume options under **Playback Behaviour**. By default a mob or boss fight starts fading after seven quiet seconds. For 30 seconds from the start of that fade, three attackers can restart the music. If the last song finished, the playlist picks a new track. PvP-only fights fade when their timeout expires and leave the normal mob threshold in place.
 
 If the mod cannot read your settings, it uses defaults for that session. Before saving replacements it backs up the original as `config/battlemusic.json.<id>.bak`. If that backup fails, the original stays in place. Check the game log for the filename.
 
