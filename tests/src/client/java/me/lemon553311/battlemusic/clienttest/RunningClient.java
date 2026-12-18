@@ -5,6 +5,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -152,6 +154,10 @@ final class RunningClient {
 		return read(minecraft, "player");
 	}
 
+	Object level() throws Exception {
+		return read(minecraft, "level");
+	}
+
 	long ticks() throws Exception {
 		return ((Number) read(player(), "tickCount")).longValue();
 	}
@@ -241,7 +247,7 @@ final class RunningClient {
 
 	private List<Object> entities(String simpleName, boolean livingOnly) throws Exception {
 		Object player = player();
-		Object level = read(minecraft, "level");
+		Object level = level();
 		Object box = call(call(player, "getBoundingBox"), "inflate", new Class<?>[] {double.class}, 40.0);
 		List<?> nearby = (List<?>) call(level, "getEntities",
 				new Class<?>[] {type("net.minecraft.world.entity.Entity"), box.getClass()}, player, box);
@@ -390,18 +396,47 @@ final class RunningClient {
 		});
 	}
 
-	void verifyAllSettingsWidgets() throws Exception {
+	void verifyAllSettingsWidgets(Path workspace) throws Exception {
 		Object initialPool = onClient(() -> read(config(), "playerCombatMusicPool"));
 		Object cycledPool = onClient(() -> inspectWidgetsAndCyclePool(null));
+		Path screenshots = Files.createDirectories(workspace.resolve("settings"));
 		int tabCount = onClient(() -> ((Map<?, ?>) call(screen(), "getCategorizedEntries")).size());
 		for (int i = 0; i < tabCount; i++) {
 			final int idx = i;
-			long before = onClient(this::ticks);
-			onClient(() -> {
-				field(screen(), "selectedCategoryIndex").setInt(screen(), idx);
-				return null;
+			String tab = onClient(() -> {
+				// Changing just the index leaves the previous tab's list on screen.
+				Object button = ((List<?>) read(screen(), "tabButtons")).get(idx);
+				if (idx != 0) pressTab(button);
+				return (String) call(call(screen(), "getSelectedCategory"), "getString");
 			});
-			await("render settings tab " + idx, 5, () -> ticks() > before);
+			String file = tab.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-");
+			captureTab(screenshots.resolve(file + ".png"), tab);
+			if (tab.equals("Songs")) {
+				Object toggle = onClient(() -> read(entry("Seek Mode"), "buttonWidget"));
+				onClient(() -> {
+					Object split = songEntry("[Seek Mode] Heavy starts at (m:ss)");
+					require(Boolean.FALSE.equals(call(split, "isEditable")), "Split editable with Seek Mode off");
+					press(toggle);
+					require(Boolean.TRUE.equals(call(split, "isEditable")), "Seek Mode failed to enable split");
+					call(split, "setValue", new Class<?>[]{String.class}, "3:60");
+					require(((java.util.Optional<?>) call(split, "getConfigError")).isPresent(), "Invalid time accepted");
+					call(split, "setValue", new Class<?>[]{String.class}, "0:00.5");
+					return null;
+				});
+				captureTab(screenshots.resolve("songs-seek.png"), tab);
+				onClient(() -> { press(toggle); return null; });
+			}
+			if (tab.equals("Bosses")) {
+				onClient(() -> { clickBossList(17); return null; });
+				captureTab(screenshots.resolve("bosses-new-row.png"), tab);
+				onClient(() -> {
+					Object ids = entry("Extra boss entity IDs");
+					require(Arrays.asList("", "cow").equals(call(ids, "getValue")), "Missing new ID field");
+					clickBossList(30);
+					require(Arrays.asList("cow").equals(call(ids, "getValue")), "Remove did not target the new field");
+					return null;
+				});
+			}
 		}
 		awaitSaveAndDone(onClient(this::screen), "Save and Done after cycling PvP music pool");
 		onClient(() -> {
@@ -419,6 +454,65 @@ final class RunningClient {
 		});
 	}
 
+	private Object songEntry(String name) throws Exception {
+		for (Object field : (List<?>) call(entry("♪ regular.ogg"), "getValue")) {
+			if (name.equals(call(call(field, "getFieldName"), "getString"))) return field;
+		}
+		throw new AssertionError("Missing song control " + name);
+	}
+
+	private Object entry(String name) throws Exception {
+		for (Object list : ((Map<?, ?>) call(screen(), "getCategorizedEntries")).values()) {
+			for (Object entry : (List<?>) list) {
+				if (name.equals(call(call(entry, "getFieldName"), "getString"))) return entry;
+			}
+		}
+		throw new AssertionError("Missing entry " + name);
+	}
+
+	private void captureTab(Path png, String tab) throws Exception {
+		// Keep the test cursor off the controls. Cloth computes the + and -
+		// hitboxes only while the pointer is inside the scrolling list, so
+		// park it in the empty space below the boss IDs for those captures.
+		long before = onClient(() -> {
+			Object mouse = read(minecraft, "mouseHandler");
+			field(mouse, "xpos").setDouble(mouse, 8);
+			double height = ((Number) call(call(minecraft, "getWindow"), "getHeight")).doubleValue();
+			field(mouse, "ypos").setDouble(mouse, tab.equals("Bosses") ? height * 0.7 : 8);
+			return ticks();
+		});
+		await("render " + tab, 10, () -> ticks() >= before + 6
+				&& tab.equals(call(call(screen(), "getSelectedCategory"), "getString")) && overlay() == null);
+		WarningPixels.capture(png);
+	}
+
+	private void pressTab(Object button) throws Exception {
+		for (Method method : button.getClass().getMethods()) {
+			if (!method.getName().equals("onPress")) continue;
+			// Newer Cloth accepts an unused InputWithModifiers argument.
+			invoke(method, button, new Object[method.getParameterCount()]);
+			return;
+		}
+		throw new AssertionError("No Cloth tab action");
+	}
+
+	private void clickBossList(int offset) throws Exception {
+		Object rectangle = read(read(entry("Extra boss entity IDs"), "labelWidget"), "rectangle");
+		require(((Number) read(rectangle, "width")).intValue() > 0, "Cloth did not lay out the boss ID buttons");
+		double x = ((Number) read(rectangle, "x")).doubleValue() + offset;
+		double y = ((Number) read(rectangle, "y")).doubleValue() + 8;
+		Object list = read(screen(), "listWidget");
+		try {
+			call(list, "mouseClicked", new Class<?>[]{double.class, double.class, int.class}, x, y, 0);
+		} catch (NoSuchMethodException modern) {
+			Class<?> info = type("net.minecraft.client.input.MouseButtonInfo");
+			Class<?> event = type("net.minecraft.client.input.MouseButtonEvent");
+			Object left = info.getConstructor(int.class, int.class).newInstance(0, 0);
+			Object click = event.getConstructor(double.class, double.class, info).newInstance(x, y, left);
+			call(list, "mouseClicked", new Class<?>[]{event, boolean.class}, click, false);
+		}
+	}
+
 	private Object inspectWidgetsAndCyclePool(Object targetPool) throws Exception {
 		Class<?> factory = type("me.lemon553311.battlemusic.config.ClothConfigScreen");
 		Object screen = invoke(factory.getMethod("build", screenClass), null, (Object) null);
@@ -426,8 +520,9 @@ final class RunningClient {
 
 		Map<?, ?> categories = (Map<?, ?>) call(screen, "getCategorizedEntries");
 		List<String> expectedTabs = new ArrayList<>(Arrays.asList(
-				"General", "Songs", "Warning cues", "Detection", "Heavy Battle",
-				"PvP Combat", "Bosses", "Fades & Timing", "Battle Resume"));
+				"Songs", "General", "Warning cues", "Detection", "Heavy Battle & PvP", "Bosses", "Playback Behaviour"));
+		require(categories.size() == expectedTabs.size(), "Unexpected settings category count");
+		require("Songs".equals(call(call(screen, "getSelectedCategory"), "getString")), "Songs must open first");
 		Map<String, Object> entries = new java.util.HashMap<>();
 		for (Map.Entry<?, ?> category : categories.entrySet()) {
 			String tabName = (String) call(category.getKey(), "getString");
@@ -441,8 +536,8 @@ final class RunningClient {
 		checkWarningTab(categories);
 
 		require(Boolean.TRUE.equals(call(entries.get("Enabled"), "getValue")), "Expected Enabled toggle = true");
-		require(Integer.valueOf(100).equals(call(entries.get("Regular Battle folder volume"), "getValue")),
-				"Expected IntSlider Regular Battle folder volume = 100");
+		require(Integer.valueOf(100).equals(call(entries.get("Regular Battle volume"), "getValue")),
+				"Expected IntSlider Regular Battle volume = 100");
 		require(call(entries.get("Fade-out duration (seconds)"), "getValue") instanceof Double,
 				"Expected DoubleListEntry for Fade-out duration (seconds)");
 		Object bossIds = call(entries.get("Extra boss entity IDs"), "getValue");
@@ -459,14 +554,14 @@ final class RunningClient {
 		}
 		require(Integer.valueOf(100).equals(call(subEntries.get("Volume"), "getValue")),
 				"Expected sub-category Volume IntSlider = 100");
-		require(call(subEntries.get("Start at (seconds)"), "getValue") instanceof Double,
-				"Expected sub-category DoubleListEntry Start at (seconds)");
-		require("0.5".equals(call(subEntries.get("Heavy starts at (seconds)"), "getValue")),
-				"Expected sub-category StringListEntry Heavy starts at (seconds) = 0.5");
+		require("0:00".equals(call(subEntries.get("Start at (m:ss)"), "getValue")),
+				"Expected Start at (m:ss) = 0:00");
+		require("0:00.5".equals(call(subEntries.get("[Seek Mode] Heavy starts at (m:ss)"), "getValue")),
+				"Expected sub-category StringListEntry Heavy starts at (m:ss) = 0:00.5");
 		require(Integer.valueOf(50).equals(call(subEntries.get("Frequency"), "getValue")),
 				"Expected sub-category Frequency IntSlider = 50");
 
-		Object poolEntry = entries.get("PvP music pool");
+		Object poolEntry = entries.get("Music used during PvP");
 		require(poolEntry != null, "Missing EnumSelector entry PvP music pool");
 		Object beforePool = call(poolEntry, "getValue");
 		Object poolButton = read(poolEntry, "buttonWidget");
@@ -562,7 +657,7 @@ final class RunningClient {
 		}
 	}
 
-	private Class<?> type(String name) throws ClassNotFoundException {
+	Class<?> type(String name) throws ClassNotFoundException {
 		return Class.forName(name, false, mod.getClassLoader());
 	}
 

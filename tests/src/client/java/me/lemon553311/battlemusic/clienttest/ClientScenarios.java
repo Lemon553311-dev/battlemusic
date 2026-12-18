@@ -31,11 +31,14 @@ final class ClientScenarios {
 
 	void run() throws Exception {
 		report.check("startup", this::setup);
+		report.check("vanilla-mob-registry", () -> report.observe(client.onClient(() -> MobCoverage.check(client))));
 		report.check("enabled-and-radius", this::testEnabledAndBossRadius);
 		report.check("chat-warnings", this::testChatWarnings);
 		report.check("optional-and-custom-bosses", this::testOptionalAndCustomBosses);
 		report.check("threshold-los-crossfade", this::testMobThresholdAndCrossfade);
 		report.check("swarm-and-resume", this::testSwarmAndResume);
+		report.check("resume-after-song-end", this::testPlaylistEnd);
+		report.check("contact-mobs", this::testContactMobs);
 		report.check("song-controls-and-recovery", this::testSongControlsAndRecovery);
 		report.check("warning-files", this::testWarningFiles);
 		report.check("low-hp-warning", this::testLowHpWarning);
@@ -65,13 +68,13 @@ final class ClientScenarios {
 		Path heavy = root.resolve("Heavy Battle/heavy.ogg");
 		Path heldRegular = workspace.resolve("held-regular.ogg");
 		Path heldHeavy = workspace.resolve("held-heavy.ogg");
-		toggle("Chat warnings", "chatWarnings", true, false);
+		toggle("Setup and error warnings in chat", "chatWarnings", true, false);
 		Files.move(heavy, heldHeavy);
 		Files.move(regular, heldRegular);
 		try {
 			quietForTicks(audio.count(), 25, "missing songs triggered playback");
 			require(client.onClient(() -> client.notices("No music found!").isEmpty()), "Warning while muted");
-			toggle("Chat warnings", "chatWarnings", false, true);
+			toggle("Setup and error warnings in chat", "chatWarnings", false, true);
 			client.await("the empty library tutorial in chat", 10, () -> !client.notices("No music found!").isEmpty());
 			client.onClient(() -> {
 				Object message = client.notices("No music found!").get(0);
@@ -120,11 +123,11 @@ final class ClientScenarios {
 		server.command("summon minecraft:ravager 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the Ravager", 15, () -> client.livingEntities("Ravager").size() == 1);
 		quietForTicks(start, 20, "a disabled mini-boss started music");
-		toggle("Treat sub-bosses as bosses", "includeMiniBosses", false, true);
+		toggle("Treat mini-bosses as bosses", "includeMiniBosses", false, true);
 		RecordingAudioLine mini = awaitTrack("heavy.ogg", start);
 		server.command("kill @e[type=minecraft:ravager]");
 		awaitClosed(mini);
-		toggle("Treat sub-bosses as bosses", "includeMiniBosses", true, false);
+		toggle("Treat mini-bosses as bosses", "includeMiniBosses", true, false);
 
 		server.command("summon minecraft:cow 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the configured custom boss", 15, () -> client.livingEntities("Cow").size() == 1);
@@ -158,6 +161,104 @@ final class ClientScenarios {
 		toggle("Resume enabled", "battleResumeEnabled", true, false);
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(resumed);
+	}
+
+	// Use the shipped combat thresholds for these encounters, leaving the short
+	// timings and smaller two-mob setup of the other scenarios intact.
+	private void mobSettings(boolean defaults) throws Exception {
+		client.onClient(() -> {
+			Object config = client.config();
+			Object source = defaults ? config.getClass().getConstructor().newInstance() : client.savedConfig();
+			for (String key : new String[] {"detectionRadius", "aggroMobCount", "resumeAggroMobCount", "heavyAggroMobCount",
+					"battleResumeEnabled", "resumeWithinSeconds", "requireLineOfSight", "fadeOutDurationSeconds"}) {
+				RunningClient.field(config, key).set(config, read(source, key));
+			}
+			call(client.state(), "reset");
+			return null;
+		});
+	}
+
+	private int aggro() throws Exception {
+		return ((Number) call(read(client.state(), "aggro"), "getAggroCount")).intValue();
+	}
+
+	private void testPlaylistEnd() throws Exception {
+		mobSettings(true);
+		Path folder = client.onClient(() -> (Path) call(client.library(), "getRootFolder")).resolve("Regular Battle");
+		Path second = Files.copy(folder.resolve("regular.ogg"), folder.resolve("second.ogg"));
+		client.onClient(() -> call(client.library(), "rescan"));
+		int start = audio.count();
+		for (int z = 3; z <= 9; z += 2) summonCreeper(z);
+		client.await("exactly four attackers", 15, () -> aggro() == 4);
+		quietForTicks(start, 15, "four started a cold battle");
+		summonCreeper(11);
+		client.await("five attackers to start Regular", 15, () -> aggro() == 5 && audio.count() > start
+				&& audio.line(start).hasSignal());
+		report.observe("cold start " + client.onClient(client::snapshot));
+		server.command("kill @e[type=minecraft:creeper]");
+		// The one-second song must drain naturally inside the seven-second fade.
+		client.await("the last playlist song to drain", 20, () -> !(Boolean) read(client.state(), "battleActive")
+				&& audio.openLines().isEmpty() && audio.line(audio.count() - 1).wasDrained());
+		int next = audio.count();
+		summonCreeper(3);
+		summonCreeper(5);
+		client.await("two attackers inside the window", 10, () -> aggro() == 2);
+		quietForTicks(next, 15, "two restarted the battle");
+		summonCreeper(7);
+		client.await("three attackers to restart after the track ended", 15, () -> aggro() == 3
+				&& audio.count() > next && audio.line(next).hasSignal());
+		require(audio.line(next).getFormat().getChannels() == 1, "Expected Regular, not Heavy");
+		report.observe("restart after natural end " + client.onClient(client::snapshot));
+		server.command("kill @e[type=minecraft:creeper]");
+		client.await("cleared platform", 10, () -> aggro() == 0);
+		mobSettings(false);
+		Files.delete(second);
+		client.onClient(() -> call(client.library(), "rescan"));
+	}
+
+	private void testContactMobs() throws Exception {
+		mobSettings(true);
+		// Keep real knockback and pursuit, but don't let a long chase knock the
+		// player off the edge of the floating test platform.
+		server.command("fill -23 100 -23 23 103 -23 minecraft:stone", "fill -23 100 23 23 103 23 minecraft:stone",
+				"fill -23 100 -22 -23 103 22 minecraft:stone", "fill 23 100 -22 23 103 22 minecraft:stone",
+				"effect give @a minecraft:resistance 120 5 true", "gamemode survival @a",
+				"tp @a 0.5 100 0.5");
+		int start = audio.count();
+		summonRing("slime", 5);
+		RecordingAudioLine regular = awaitTrack("regular.ogg", start);
+		report.observe("close slimes " + client.onClient(client::snapshot));
+		long first = client.onClient(client::ticks);
+		client.await("continued engagement beyond the activity and stickiness windows", 25, () -> {
+			require(regular.isOpen() && (Boolean) read(client.state(), "battleActive"), "Contact combat faded early");
+			return client.ticks() - first >= 110 && aggro() > 0;
+		});
+		server.command("tp @e[type=minecraft:slime] 120 100 120", "tp @a 0.5 100 0.5");
+		client.await("slime music to finish fading", 25, () -> !regular.isOpen() && aggro() == 0
+				&& ((Number) read(client.state(), "resumeFrame")).longValue() >= 0);
+		long saved = client.onClient(() -> ((Number) read(client.state(), "resumeFrame")).longValue());
+		summonRing("magma_cube", 3);
+		awaitTrack("regular.ogg", start + 1);
+		require(startFrame("regular.ogg") == saved, "Magma cubes lost the slime fight's saved frame");
+		report.observe("close magma cubes resumed at " + saved + " " + client.onClient(client::snapshot));
+		server.command("gamemode creative @a", "tp @e[type=minecraft:magma_cube] 120 100 120",
+				"effect clear @a", "tp @a 0.5 100 0.5", "fill -23 100 -23 23 103 23 minecraft:air");
+		client.await("no remaining cubes", 15, () -> aggro() == 0 && client.livingEntities("MagmaCube").isEmpty());
+		mobSettings(false);
+	}
+
+	private void summonRing(String id, int count) throws Exception {
+		String[] commands = new String[count];
+		for (int i = 0; i < count; i++) {
+			double angle = 2 * Math.PI * i / count;
+			// Brigadier cannot parse scientific notation for coordinates near zero.
+			commands[i] = String.format(java.util.Locale.ROOT,
+					"summon minecraft:%s %.4f 100 %.4f {Size:1,size:1,PersistenceRequired:1b}",
+					id, 0.5 + Math.cos(angle), 0.5 + Math.sin(angle));
+		}
+		server.command(commands);
+		String name = id.equals("slime") ? "Slime" : "MagmaCube";
+		client.await(count + " live " + id + " mobs", 10, () -> client.livingEntities(name).size() == count);
 	}
 
 	private long startFrame(String track) throws Exception {
@@ -228,8 +329,8 @@ final class ClientScenarios {
 		report.observe("live full-volume peak=" + regular.lastPeak());
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(regular);
-		client.verifyAllSettingsWidgets();
-		report.observe("verified all 9 Cloth Config tabs and widget entry types");
+		client.verifyAllSettingsWidgets(workspace);
+		report.observe("captured all 7 tabs, both Seek Mode states and a newly focused boss ID field");
 	}
 
 	private Object activeWarning() throws Exception {
@@ -424,6 +525,21 @@ final class ClientScenarios {
 		awaitTotems(0);
 		heal();
 
+		// Isolate a real last-spare alert without any qualifying combat trigger.
+		server.command("clear @a", "give @a minecraft:totem_of_undying 2");
+		awaitTotems(2);
+		client.await("an equipped totem outside combat", 10, () -> !mainHandEmpty());
+		int cue = audio.cues.size();
+		server.command("effect give @a minecraft:instant_damage 1 2 true");
+		awaitTotems(1);
+		expectFlash("one_totem.png", 12, 24);
+		checkCue(cue);
+		quietForTicks(start, 15, "A standalone warning entered combat");
+		report.observe(client.onClient(() -> "totem outside combat, cue only: " + client.snapshot()));
+		server.command("effect clear @a", "clear @a minecraft:totem_of_undying");
+		awaitTotems(0);
+		heal();
+
 		// When low HP and the last spare coincide, prefer the totem image. Either image
 		// should still work on its own and the shared sound must play exactly once.
 		Path root = client.onClient(() -> (Path) call(client.library(), "getRootFolder"));
@@ -473,6 +589,8 @@ final class ClientScenarios {
 	}
 
 	private void testPvp() throws Exception {
+		// Only the regular fixture has a split. The selected Heavy pool must still play.
+		toggle("Seek Mode", "seekMode", false, true);
 		int start = audio.count();
 		server.command("tag @a add subject", "spawnpoint @a 0 100 0");
 		try (Opponent opponent = new Opponent(workspace)) {
@@ -501,8 +619,7 @@ final class ClientScenarios {
 			require(heavy.isOpen(), "PvP ended before the third hit landed");
 			report.observe(client.onClient(client::snapshot));
 			require(client.onClient(() -> health() == 17f), "Third player hit should remove exactly 1 HP");
-			awaitClosed(heavy);
-			require(client.onClient(() -> combatLeft() == 0.0), "PvP ended before its timeout");
+			awaitPvpEnd(heavy);
 
 			// A one-point hit is indistinguishable from the tracker's masked-hit fallback.
 			// Strength II raises an unarmed hit to 7 HP. Test the default threshold
@@ -517,6 +634,7 @@ final class ClientScenarios {
 			server.command("effect clear @a[tag=subject]", "kick @a[tag=!subject] Duel complete");
 		}
 		client.await("opponent to leave", 20, () -> client.livingEntities("RemotePlayer").isEmpty());
+		toggle("Seek Mode", "seekMode", true, false);
 		heal();
 	}
 
@@ -537,11 +655,22 @@ final class ClientScenarios {
 		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
 		require(client.onClient(() -> health() == (absorbed ? 20f : 13f) && recentDamage() == 7.0),
 				"Damage attribution changed while starting heavy PvP music");
-		awaitClosed(heavy);
+		awaitPvpEnd(heavy);
 		require(client.onClient(() -> combatLeft() == 0.0
 				&& (recentDamage() == 7.0 || recentDamage() == 0.0)
 				&& health() == (absorbed ? 20f : 13f)),
 				"PvP timeout or damage attribution changed after the hit");
+	}
+
+	private void awaitPvpEnd(RecordingAudioLine line) throws Exception {
+		// Slow frames are capped by the combat clock. Check the full countdown
+		// separately from the wall-clock deadline for closing the audio device.
+		client.await("the PvP timeout", 15, () -> {
+			if (combatLeft() == 0.0) return true;
+			require(line.isOpen(), "PvP ended before its timeout");
+			return false;
+		});
+		awaitClosed(line);
 	}
 
 	private double recentDamage() throws Exception {
@@ -650,14 +779,16 @@ final class ClientScenarios {
 
 		int heavyIndex = audio.count();
 		summonBoss(4);
-		awaitBossAt(4);
-		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
+		// Check overlap before waiting for a full audio block, which may take
+		// several render ticks on a software-rendered client.
 		client.await("overlapping gains in opposite directions", 8, () -> {
 			float outgoing = gain(channelPlaying("regular.ogg"));
 			float incoming = gain(channelPlaying("heavy.ogg"));
 			return regular.isOpen() && outgoing > 0 && incoming > 0 && Math.abs(outgoing + incoming - 1f) < 0.02f;
 		});
 		report.observe(client.onClient(client::snapshot));
+		awaitBossAt(4);
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
 		awaitClosed(regular);
 		require(heavy.isOpen(), "Heavy playback must survive the end of the crossfade");
 

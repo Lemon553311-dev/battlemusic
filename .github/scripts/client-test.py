@@ -26,8 +26,9 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 # Independent contract. A new scenario is required on every target. A clean
 # process exit with missing, reordered or duplicate results is still a failure.
 SCENARIOS = (
-    "startup", "enabled-and-radius", "chat-warnings", "optional-and-custom-bosses",
-    "threshold-los-crossfade", "swarm-and-resume", "song-controls-and-recovery",
+    "startup", "vanilla-mob-registry", "enabled-and-radius", "chat-warnings", "optional-and-custom-bosses",
+    "threshold-los-crossfade", "swarm-and-resume", "resume-after-song-end", "contact-mobs",
+    "song-controls-and-recovery",
     "warning-files", "low-hp-warning", "one-totem-warning", "pvp", "death-and-respawn",
     "invalid-seek", "seek-and-disconnect",
 )
@@ -282,6 +283,8 @@ def launch(target, workspace):
     game = workspace / "client"
     config = game / "config"
     config.mkdir(parents=True)
+    # Fit the expanded song controls in one frame on the private 1280x1100 display.
+    (game / "options.txt").write_text("overrideWidth:1260\noverrideHeight:1080\nguiScale:2\ntutorialStep:none\n")
     (config / "battlemusic.json").write_text(json.dumps({
         "enabled": False,
         "debug": True,
@@ -349,7 +352,7 @@ def launch(target, workspace):
         # SDL's GLX visual selection cannot find a matching visual on Xvfb.
         environment["SDL_VIDEO_FORCE_EGL"] = "1"
     subprocess.run([
-        "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
+        "xvfb-run", "-a", "-s", "-screen 0 1280x1100x24",
         "bash", ".github/scripts/gradle-with-retry.sh", f":{target}:runClient",
         "--configure-on-demand", "--no-daemon", "--stacktrace", f"-PbattleMusicClientTest={workspace}",
     ], cwd=ROOT, env=environment, check=True)

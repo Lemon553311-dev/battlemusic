@@ -145,6 +145,67 @@ class BattleStateMachineTest {
 	}
 
 	@Test
+	void defaultThresholdsSurviveNaturalSongEndDuringFade() throws Exception {
+		BattleMusicConfig defaults = new BattleMusicConfig();
+		config.aggroMobCount = defaults.aggroMobCount;
+		config.resumeAggroMobCount = defaults.resumeAggroMobCount;
+		config.resumeWithinSeconds = defaults.resumeWithinSeconds;
+		Files.createFile(regularTrack.resolveSibling("second.ogg"));
+		library.rescan();
+		Creeper[] attackers = new Creeper[5];
+		for (int i = 0; i < 4; i++) attackers[i] = addAggressiveMob();
+		tick();
+		assertEquals(0, regular.starts);
+		attackers[4] = addAggressiveMob();
+		tick();
+		tick();
+		tick();
+		Path first = regular.getLoaded();
+		assertNotNull(first);
+		for (Creeper mob : attackers) world.removeEntity(mob);
+		tick();
+		tick();
+		assertEquals(0f, regular.getTargetGain());
+		regular.hardStop(); // no saved frame once the song ends
+		for (int i = 0; i < 40; i++) tick();
+		addAggressiveMob();
+		addAggressiveMob();
+		tick();
+		assertEquals(1, regular.starts, "two mobs are below the restart threshold");
+		addAggressiveMob();
+		tick();
+		assertEquals(2, regular.starts);
+		assertNotEquals(first, regular.getLoaded());
+		assertEquals(-1L, regular.startFrame);
+	}
+
+	@Test
+	void expiredWindowWithoutAFrameDoesNotReduceTheThreshold() {
+		fadeOutOfHeavyBattle();
+		regular.hardStop();
+		tick();
+		tick();
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
+	void aPvpOnlyFightDoesNotDiscountTheMobThreshold() {
+		config.resumeWithinSeconds = 30;
+		config.playerCombatTimeoutSeconds = 0.5;
+		beginPvpBattle();
+		player.setHealth(20f);
+		for (int i = 0; i < 8; i++) tick();
+		assertEquals(1, regular.starts);
+		addAggressiveMob();
+		tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
+	}
+
+	@Test
 	void mobGraceThenHeavyResumeUsesSavedFrameAndLowerThreshold() {
 		fadeOutOfHeavyBattle();
 
@@ -284,40 +345,88 @@ class BattleStateMachineTest {
 	}
 
 	@Test
-	void defaultPvpPoolStartsHeavy() {
+	void defaultPvpPoolPlaysHeavyFolder() {
 		beginPvpBattle();
 
 		assertEquals(heavyTrack, regular.getLoaded());
 		assertNull(heavy.getLoaded());
-		assertEquals(0, BattleMusicClient.heavyFromLowHpCalls, "PvP alone forces Heavy");
+		assertEquals(0, BattleMusicClient.heavyFromLowHpCalls, "PvP is independent of low HP");
 	}
 
 	@Test
-	void mixedMobBattleAlertsWhenLowHpForcesHeavyWithRegularPvpPool() {
-		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.REGULAR, 1);
+	void pvpIgnoresSeekModeForEveryPoolEvenWithoutSplits() {
+		config.seekMode = true;
+		for (BattleMusicConfig.PvpMusicPool pool : BattleMusicConfig.PvpMusicPool.values()) {
+			config.playerCombatMusicPool = pool;
+			battle.reset();
+			player.hurtTime = 0;
+			beginPvpBattle();
+			tick();
+			assertNotNull(regular.getLoaded(), pool.name());
+			assertNull(regular.getSeekSeconds());
+			if (pool != BattleMusicConfig.PvpMusicPool.BOTH) {
+				assertEquals(pool == BattleMusicConfig.PvpMusicPool.REGULAR ? regularTrack : heavyTrack, regular.getLoaded());
+			}
+			assertEquals(0, BattleMusicClient.heavyFromLowHpCalls);
+		}
 	}
 
 	@Test
-	void mixedMobBattleAlertsWhenLowHpForcesHeavyWithBothPvpPool() {
-		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.BOTH, 1);
-	}
-
-	@Test
-	void mixedMobBattleSkipsLowHpAlertWhenPvpAlreadyForcesHeavy() {
-		verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool.HEAVY, 0);
-	}
-
-	private void verifyMixedBattleWarning(BattleMusicConfig.PvpMusicPool pool, int expectedAlerts) {
-		config.playerCombatMusicPool = pool;
+	void pvpReopensSameSongWithoutSplitAndRestoresMobPlaybackOnTimeout() {
+		config.seekMode = true;
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.REGULAR;
+		config.playerCombatTimeoutSeconds = 1;
+		BattleMusicConfig.SongSetting song = new BattleMusicConfig.SongSetting();
+		song.seekSeconds = 0.5;
+		song.startSeconds = 0.25;
+		config.songSettings.put(library.keyFor(regularTrack), song);
 		addAggressiveMob();
 		addAggressiveMob();
 		tick();
 		tick();
-		assertEquals(regularTrack, regular.getLoaded());
+		assertEquals(0.5, regular.getSeekSeconds());
 		beginPvpBattle();
 		tick();
-		assertEquals(heavyTrack, heavy.getLoaded());
-		assertEquals(expectedAlerts, BattleMusicClient.heavyFromLowHpCalls);
+		assertEquals(regularTrack, heavy.getLoaded());
+		assertNull(heavy.getSeekSeconds());
+		assertEquals(0.25, heavy.offset);
+		player.setHealth(20f);
+		for (int i = 0; i < 5; i++) tick();
+		assertEquals(0.5, regular.getSeekSeconds());
+		assertEquals(2, regular.starts);
+	}
+
+	@Test
+	void pvpTimeoutRestoresLatchedHeavyEvenAfterHealing() {
+		config.playerCombatMusicPool = BattleMusicConfig.PvpMusicPool.REGULAR;
+		config.playerCombatTimeoutSeconds = 1;
+		player.setHealth(4);
+		addAggressiveMob();
+		addAggressiveMob();
+		tick();
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		beginPvpBattle();
+		tick();
+		assertEquals(regularTrack, heavy.getLoaded());
+		player.setHealth(20);
+		for (int i = 0; i < 6; i++) tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		assertEquals(1, BattleMusicClient.heavyFromLowHpCalls, "Returning to Heavy must not replay the cue");
+	}
+
+	@Test
+	void pvpTimeoutSilencesFullTrackWhenRemainingMobsHaveNoSeekSongs() {
+		config.seekMode = true;
+		config.playerCombatTimeoutSeconds = 1;
+		beginPvpBattle();
+		tick();
+		assertEquals(heavyTrack, regular.getLoaded());
+		addAggressiveMob();
+		player.setHealth(20);
+		for (int i = 0; i < 6; i++) tick();
+		assertNull(regular.getLoaded());
+		assertNull(heavy.getLoaded());
 	}
 
 	@Test
@@ -481,6 +590,8 @@ class BattleStateMachineTest {
 		private BasicFileAttributes fileVersion;
 		private int starts;
 		private boolean stopAtZero;
+		private Double split;
+		private double offset;
 		private boolean failNextSeek;
 		private boolean failed;
 
@@ -492,6 +603,8 @@ class BattleStateMachineTest {
 		public boolean start(Path track, boolean loop, long frame, double seconds) {
 			hardStop();
 			this.track = track;
+			offset = seconds;
+			split = null;
 			try {
 				fileVersion = Files.readAttributes(track, BasicFileAttributes.class);
 			} catch (IOException e) {
@@ -506,6 +619,7 @@ class BattleStateMachineTest {
 		@Override
 		public boolean startSeek(Path track, double seekSeconds, boolean heavy, long frame) {
 			start(track, true, frame, 0.0);
+			split = seekSeconds;
 			failed = failNextSeek;
 			failNextSeek = false;
 			return true;
@@ -532,6 +646,7 @@ class BattleStateMachineTest {
 		}
 
 		@Override public BasicFileAttributes getFileVersion() { return fileVersion; }
+		@Override public Double getSeekSeconds() { return split; }
 		@Override public Path getLoaded() { return track; }
 		@Override public boolean isReady() { return track != null && !failed; }
 		@Override public boolean isFinished() { return track == null || failed; }

@@ -10,26 +10,12 @@ final class WarningPixels {
 	private WarningPixels() {}
 
 	static void check(Path workspace, ScenarioReport report) throws Exception {
-		String display = System.getenv("DISPLAY");
-		String auth = System.getenv("XAUTHORITY");
-		if (display == null || !display.matches(":[0-9]+") || auth == null
-				|| !auth.matches(".*/xvfb-run\\.[^/]+/Xauthority")) {
-			throw new AssertionError("HUD capture requires the isolated xvfb-run display");
-		}
 		Path png = workspace.resolve("warning-render.png");
 		// Give the renderer time to present the uploaded texture. Retry during
 		// the hold interval if a slow frame still showed the previous screen.
 		for (int delay : new int[] {450, 225}) {
 			Thread.sleep(delay);
-			// Remove Xvfb's black margins to measure the actual game area.
-			Process capture = new ProcessBuilder("import", "-silent", "-window", "root",
-					"-trim", "+repage",
-					"-define", "png:compression-level=1", png.toString()).inheritIO().start();
-			if (!capture.waitFor(5, TimeUnit.SECONDS)) {
-				capture.destroyForcibly();
-				throw new AssertionError("Timed out capturing warning image");
-			}
-			if (capture.exitValue() != 0) throw new AssertionError("Could not capture warning image");
+			capture(png);
 			BufferedImage frame = ImageIO.read(png.toFile());
 			int score = checkerScore(frame);
 			report.observe("HUD " + frame.getWidth() + "x" + frame.getHeight()
@@ -37,6 +23,28 @@ final class WarningPixels {
 			if (score >= 64) return;
 		}
 		throw new AssertionError("Missing or incorrectly scaled warning. See warning-render.png");
+	}
+
+	private static void requirePrivateDisplay() {
+		String display = System.getenv("DISPLAY");
+		String auth = System.getenv("XAUTHORITY");
+		if (display == null || !display.matches(":[0-9]+") || auth == null
+				|| !auth.matches(".*/xvfb-run\\.[^/]+/Xauthority")) {
+			throw new AssertionError("Game capture requires the isolated xvfb-run display");
+		}
+	}
+
+	static void capture(Path png) throws Exception {
+		requirePrivateDisplay();
+		// Remove Xvfb's black margins to measure the actual game area.
+		Process capture = new ProcessBuilder("import", "-silent", "-window", "root",
+				"-trim", "+repage",
+				"-define", "png:compression-level=1", png.toString()).inheritIO().start();
+		if (!capture.waitFor(5, TimeUnit.SECONDS)) {
+			capture.destroyForcibly();
+			throw new AssertionError("Timed out capturing game screen");
+		}
+		if (capture.exitValue() != 0) throw new AssertionError("Could not capture game screen");
 	}
 
 	// Independently predict each texel center for the 32x16 fixture. Compare

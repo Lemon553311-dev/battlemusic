@@ -3,6 +3,8 @@ package me.lemon553311.battlemusic.detection;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -38,6 +40,84 @@ class AggroTrackerTest {
 		TestMobs.facePlayer(mob, player);
 		world.addEntity(mob);
 		return mob;
+	}
+
+	private Mob contactMob(String id, double x) {
+		Mob mob = hostileAt(x);
+		EntityType<?> type = new EntityType<>();
+		BuiltInRegistries.ENTITY_TYPE.register(type, id);
+		mob.setType(type);
+		return mob;
+	}
+
+	@Test
+	void nearbyHopsSustainContactCombatWithoutApproachingOrSwinging() {
+		Mob slime = contactMob("minecraft:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", -1);
+		tracker.update(player, world, 1);
+		assertEquals(0, tracker.getAggroCount(), "stationary on first sight");
+		for (int tick = 2; tick <= 202; tick++) {
+			// A vertical hop and a sideways jostle, neither closes the gap.
+			boolean hop = tick % 20 == 2;
+			slime.setPos(1, hop ? 0.1 : 0, 0);
+			cube.setPos(-1, 0, hop ? 0.1 : 0);
+			tracker.update(player, world, tick);
+			assertEquals(2, tracker.getAggroCount(), "lost contact at tick " + tick);
+		}
+		tracker.update(player, world, 203);
+		tracker.update(player, world, 300);
+		assertEquals(0, tracker.getAggroCount(), "activity must expire after jumping stops");
+	}
+
+	@Test
+	void aHopTowardAKnockedBackPlayerCountsEvenWhenTheGapGrows() {
+		Mob slime = contactMob("minecraft:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", 1);
+		hostileAt(1); // stationary control
+		tracker.update(player, world, 1);
+		player.setPos(-3, 0, 0);
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount(), "knockback alone must not trigger music");
+		slime.setPos(0.5, 1.0, 0);
+		cube.setPos(0.6, 2.0, 0);
+		tracker.update(player, world, 3);
+		assertEquals(2, tracker.getAggroCount(), "both mobs pursued the player through the air");
+		player.setPos(-1, 0, 0);
+		tracker.update(player, world, 4);
+		assertEquals(2, tracker.getAggroCount(), "walking back toward a stationary mob");
+	}
+
+	@Test
+	void aChaseAtConstantDistanceStaysActive() {
+		Mob pursuer = hostileAt(6);
+		hostileAt(9); // stationary control
+		for (int tick = 0; tick <= 150; tick++) {
+			player.setPos(-0.1 * tick, 0, 0);
+			pursuer.setPos(6 - 0.1 * tick, 0, 0);
+			tracker.update(player, world, tick);
+			assertEquals(tick < 4 ? 0 : 1, tracker.getAggroCount(), "chase tick " + tick);
+		}
+		assertEquals(2, tracker.getLastInRangeCount());
+	}
+
+	@Test
+	void contactRequiresTheRightSpeciesRangeAimAndVisibility() {
+		Mob far = contactMob("minecraft:slime", 3);
+		Mob zombie = contactMob("minecraft:zombie", 1);
+		Mob other = contactMob("example:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", 1);
+		cube.setYHeadRot(-90);
+		tracker.update(player, world, 1);
+		for (Mob mob : new Mob[]{far, zombie, other, cube}) mob.setPos(mob.getX(), 0.1, 0);
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount());
+		TestMobs.facePlayer(cube, player);
+		world.setClipType(net.minecraft.world.phys.HitResult.Type.BLOCK);
+		tracker.update(player, world, 3);
+		assertEquals(0, tracker.getAggroCount());
+		world.setClipType(net.minecraft.world.phys.HitResult.Type.MISS);
+		tracker.update(player, world, 4);
+		assertEquals(1, tracker.getAggroCount());
 	}
 
 	@Test

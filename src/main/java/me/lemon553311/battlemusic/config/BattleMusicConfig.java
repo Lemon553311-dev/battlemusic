@@ -62,9 +62,9 @@ public class BattleMusicConfig {
 	public double playerDamageThresholdHp = 6.0D;
 	/** Rolling window over which pvp damage is summed */
 	public double playerDamageWindowSeconds = 5.0D;
-	/** Heavy persists this long after the last player hit; refreshes on every hit */
+	/** PvP persists this long after the last player hit; refreshes on every hit */
 	public double playerCombatTimeoutSeconds = 15.0D;
-	/** Which pool the pvp trigger uses when it STARTS a battle */
+	/** Which pool plays full tracks during PvP */
 	public PvpMusicPool playerCombatMusicPool = PvpMusicPool.HEAVY;
 
 	// Bosses

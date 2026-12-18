@@ -11,7 +11,7 @@ Mod that plays your music files during mob/PVP battles. Pretty cool stuff!
 
 - **Mob battles:** starts when 5 hostile mobs are aggroed on you.
 - **Heavy mode:** changes to a separate "heavy" playlist when the health drops low or a boss shows up.
-- **PvP trigger:** Taking a set number damage from another player starts combat music. 
+- **PvP trigger** starts your selected playlist when you take enough damage from players.
 - **Boss detection:** Triggers Heavy combat when bosses are in range, including optional mini-bosses (Elder Guardian, Ravager, Evoker, Piglin Brute) and any extra entity IDs configured.
 - **Battle resume:** if a new fight starts right after the last, it picks the track back up where it faded.
 - **Warning cues** can flash your own images and play a shared sound for low HP or one totem left.
@@ -35,19 +35,19 @@ Regular Battle/
 Heavy Battle/
 ```
 
-Add your music corresponding to the folder.
+Open **Songs** and click **Open music folder**. Drop tracks into either subfolder, then reopen settings. Expand a song to set its volume, frequency and start time. Enter minutes and seconds such as `3:12` or `3:12.5`. **Start at** applies to full tracks, including PvP.
 
 **Use mono or stereo Ogg Vorbis files up to 128 MiB each.** This limit also applies to the warning sound.
 
 ### Seek Mode
 
-In **Songs**, enable **Seek Mode** and set **Heavy starts at (seconds)** on any song you want to use, for example `42.5`. The mod picks one configured song from either folder. Regular combat loops from the beginning to the timestamp. Heavy combat jumps to that timestamp in the same song and loops through the end. Combat fade settings apply in both modes.
+In **Songs**, enable **Seek Mode** and set **[Seek Mode] Heavy starts at (m:ss)** on each song you want to use, for example `0:42.5`. The mod picks one configured song from either folder. Regular combat loops from the beginning to the timestamp. Heavy combat jumps to that timestamp in the same song and loops through the end. Heavy stays active until combat ends. PvP uses full tracks from the chosen pool and ignores this timestamp.
 
-The JSON equivalents are `"seekMode": true` and a numeric `"seekSeconds"` in the track's `songSettings` entry. Remove the timestamp to exclude that song from Seek Mode. Heavy Playlist is the default.
+The JSON equivalents are `"seekMode": true` and a numeric `"seekSeconds"` in the track's `songSettings` entry. Remove the timestamp to exclude that song from Seek Mode. Separate playlists are the default. The JSON file still stores both timestamps in seconds.
 
 ## Chat warnings
 
-**General → Chat warnings** is on by default. Battle Music shows setup tips and playback errors in your own chat. These messages stay on your client. Turning them off leaves combat warnings and the game log alone.
+**General → Setup and error warnings in chat** is on by default. Battle Music shows setup tips and playback errors in your own chat. These messages stay on your client. Turning them off leaves combat warnings and the game log alone.
 
 - When both playlists are empty, **Open Folder** takes you to `battlemusic/`. Put music in its `Regular Battle/` or `Heavy Battle/` subfolder. A single populated folder works.
 - In **Songs**, **Frequency** controls a track’s relative chance of being picked. Zero excludes it. Seek Mode also needs a **Heavy starts at** timestamp inside the track.
@@ -60,11 +60,11 @@ The same warning is shown once per game session, with file errors tracked separa
 
 1. Choose **Warning cues** in the settings and click **Open battlemusic folder**.
 2. Replace any of the three empty files directly in that folder. Keep the filenames below, including their extensions. Leave a file empty to skip that part of the warning.
-3. Turn on **Enable warning cues**, select the triggers you want and save. You can replace files while playing. The next warning picks up the changes.
+3. Turn on **Enable warning cues**, select the triggers you want and save. You can replace files while playing.
 
 | File in `battlemusic/` | When it plays or appears |
 | --- | --- |
-| `low_hp.png` | Low health causes a battle to start in Heavy mode or switch to Heavy. **Heavy Battle → Heavy HP threshold** controls the health level. |
+| `low_hp.png` | Low health causes a battle to start in Heavy mode or switch to Heavy. **Heavy Battle & PvP → Heavy HP threshold** controls the health level. |
 | `one_totem.png` | Using a totem leaves you with one spare. Moving a totem stays quiet even if you just took damage. |
 | `warning_cue.ogg` | Either selected trigger plays this sound once. Use a mono or stereo Ogg Vorbis file. |
 
@@ -80,10 +80,10 @@ Warning cues start disabled on new installs. Upgrading preserves previously enab
 
 ## Music play conditions
 
-- **Regular battle** starts when a number of mobs (default 5) in the detection radius (default 25) are attacking the player.
-- **Heavy battle** can start when your health reaches a threshold (default 6 HP / 3 hearts), a boss is nearby, or enough mobs are aggroed (default 15). It stays Heavy until the fight ends.
-- **PvP** starts combat music after you take enough damage from another player (default 6 HP within 5 seconds). Further player hits refresh the PvP timeout (default 15 seconds). The music pool can be heavy, regular, or both.
-- After mob or boss combat ends, music waits for the fade-out delay (default 7 seconds). PvP-only fights begin fading when their timeout expires.
+- **Regular battle** starts at five detected attackers within 25 blocks by default. Slimes and magma cubes can stay engaged by hopping within contact range. Aim and line-of-sight settings still apply.
+- **Heavy battle** starts for a nearby boss or swarm. Low health can also start a qualifying mob fight in Heavy or escalate a Regular fight. A totem warning can play outside combat without starting music.
+- **PvP** starts combat music after you take enough damage from another player (default 6 HP within 5 seconds). Further player hits refresh the PvP timeout (default 15 seconds). Choose Regular, Heavy or both under **Heavy Battle & PvP**. Bosses and swarms take priority.
+- Set fades and resume options under **Playback Behaviour**. By default a mob or boss fight starts fading after seven quiet seconds. For 30 seconds from the start of that fade, three attackers can restart the music. If the last song finished, the playlist picks a new track. PvP-only fights fade when their timeout expires and leave the normal mob threshold in place.
 
 If the mod cannot read your settings, it uses defaults for that session. Before saving replacements it backs up the original as `config/battlemusic.json.<id>.bak`. If that backup fails, the original stays in place. Check the game log for the filename.
 

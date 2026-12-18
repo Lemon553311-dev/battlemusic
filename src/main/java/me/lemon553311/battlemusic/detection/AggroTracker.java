@@ -95,8 +95,12 @@ public class AggroTracker {
 			return;
 		}
 
-		final double radius = config.detectionRadius;
-		final double radiusSq = radius * radius;
+		AABB area = player.getBoundingBox().inflate(config.detectionRadius);
+		evaluate(player, world, now, world.getEntities(player, area));
+	}
+
+	private void evaluate(LocalPlayer player, ClientLevel world, long now, List<Entity> nearby) {
+		final double radiusSq = config.detectionRadius * config.detectionRadius;
 		final long stickinessTicks = Math.round(config.aggroStickinessSeconds * 20.0);
 		final Vec3 playerEye = eyePos(player);
 
@@ -105,10 +109,9 @@ public class AggroTracker {
 		int aggroSignals = 0;
 
 		// one entity sweep: collect in-range mobs and note who is shooting at us
-		final AABB area = player.getBoundingBox().inflate(radius);
 		final List<Mob> mobs = new ArrayList<>();
 		final Set<Integer> rangedAttackerIds = new HashSet<>();
-		for (Entity e : world.getEntities(player, area)) {
+		for (Entity e : nearby) {
 			if (e instanceof Mob) {
 				Mob mob = (Mob) e;
 				if (mob.distanceToSqr(player) <= radiusSq) mobs.add(mob);
@@ -242,12 +245,18 @@ public class AggroTracker {
 		if (config.engagementRequiresClosing) {
 			// Sample even stationary mobs. The player can close the gap alone.
 			Approach approach = approaches.computeIfAbsent(id, ignored -> new Approach());
-			moveCounts = approach.advanced(now, Math.sqrt(distSq)) && moveSq > MOVE_EPSILON_SQ
+			moveCounts = approach.advanced(now, pos, player) && moveSq > MOVE_EPSILON_SQ
 					&& prev != null && movedTowardPlayer(prev, pos, player);
 		} else {
 			moveCounts = moveSq > MOVE_EPSILON_SQ;
 		}
 
+		// Slimes deal damage on contact without swinging. Each hop can renew
+		// engagement even when the mob is already as close as it can get.
+		if (!moveCounts && prev != null && inContactRange(mob, player, distSq)) {
+			double dy = pos.y - prev.y;
+			moveCounts = moveSq + dy * dy > MOVE_EPSILON_SQ;
+		}
 		boolean shooting = shootingAtUs && config.rangedAttacksCountAsEngagement;
 		//? if >=26.3 {
 		/*if (moveCounts || mob.isSwinging() || shooting) {
@@ -258,30 +267,50 @@ public class AggroTracker {
 		}
 	}
 
+	private static boolean inContactRange(Mob mob, LocalPlayer player, double distSq) {
+		// Allow half a block for interpolated positions between server updates.
+		double reach = (mob.getBbWidth() + player.getBbWidth()) * 0.5 + 0.5;
+		if (distSq > reach * reach) return false;
+		String id = BossDetector.entityTypeId(mob.getType());
+		return id.equals("minecraft:slime") || id.equals("minecraft:magma_cube");
+	}
+
 	// Compare the mob's two positions against the same player position. A
 	// player overtaking a retreating mob can shrink the distance on every tick.
 	private static boolean movedTowardPlayer(Vec3 prev, Vec3 pos, LocalPlayer player) {
-		double oldX = prev.x - player.getX(), oldZ = prev.z - player.getZ();
-		double newX = pos.x - player.getX(), newZ = pos.z - player.getZ();
-		return newX * newX + newZ * newZ < oldX * oldX + oldZ * oldZ;
+		return horizontalDistanceSq(pos, player) < horizontalDistanceSq(prev, player);
+	}
+
+	private static double horizontalDistanceSq(Vec3 pos, LocalPlayer player) {
+		double x = pos.x - player.getX(), z = pos.z - player.getZ();
+		return x * x + z * z;
 	}
 
 	private static final class Approach {
-		private double anchor = Double.NaN;
+		private Vec3 anchor;
+		private double anchorDistance;
 		private long lastNearTick;
 
-		boolean advanced(long now, double distance) {
-			// A pacing mob keeps revisiting its nearest position. Retain the
-			// anchor until it has stayed farther away for the entire window.
-			if (Double.isNaN(anchor) || now - lastNearTick > ACTIVE_WINDOW_TICKS) {
-				anchor = distance;
-				lastNearTick = now;
-				return false;
+		boolean advanced(long now, Vec3 pos, LocalPlayer player) {
+			// Compare both positions to the player *now*. Knockback or running
+			// away can increase the gap even during a genuine pursuit. A jump's
+			// height must neither hide forward progress nor count as progress.
+			double distance = Math.sqrt(horizontalDistanceSq(pos, player));
+			boolean advanced = false;
+			if (anchor != null && now - lastNearTick <= ACTIVE_WINDOW_TICKS) {
+				double fromAnchor = Math.sqrt(horizontalDistanceSq(anchor, player));
+				advanced = distance < fromAnchor - APPROACH_MARGIN;
+				// Don't reward pacing back to a previous closest point. Rebase
+				// without credit when the player alone closed the gap.
+				if (!advanced && distance >= anchorDistance - APPROACH_MARGIN) {
+					if (distance <= fromAnchor + APPROACH_MARGIN) lastNearTick = now;
+					return false;
+				}
 			}
-			if (distance <= anchor + APPROACH_MARGIN) lastNearTick = now;
-			if (distance >= anchor - APPROACH_MARGIN) return false;
-			anchor = distance;
-			return true;
+			anchor = pos;
+			anchorDistance = distance;
+			lastNearTick = now;
+			return advanced;
 		}
 	}
 

@@ -118,7 +118,7 @@ public class BossDetector {
 		return extraBossIds.contains(id);
 	}
 
-	private static String entityTypeId(EntityType<?> type) {
+	static String entityTypeId(EntityType<?> type) {
 		// Never name the registry-key class (renamed ResourceLocation -> Identifier in 26.1);
 		// use ForgeRegistries on Forge to avoid deprecation warnings on vanilla registry fields.
 		//? if forge && >=1.19 {

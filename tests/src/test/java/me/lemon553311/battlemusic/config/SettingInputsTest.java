@@ -23,6 +23,19 @@ class SettingInputsTest {
 	@TempDir Path temp;
 
 	@Test
+	void timestampsRoundTripSavedSecondsAndRejectInvalidInput() {
+		assertEquals("3:12", SettingInputs.timestamp(192));
+		assertEquals("3:59.5", SettingInputs.timestamp(239.5));
+		for (double value : new double[] {0, 0.00001, 59.99, 60, 185.125, 3600, 100000}) {
+			assertEquals(value, SettingInputs.parseTimestamp(SettingInputs.timestamp(value)));
+		}
+		for (String invalid : new String[] {"", "3:6", "0:60", "4:60.5", "-1:23", "1:23.", "192", "NaN", "1666:41"}) {
+			assertTrue(SettingInputs.startError(invalid).isPresent(), invalid);
+		}
+		assertFalse(SettingInputs.startError(" 3:12.5 ").isPresent());
+	}
+
+	@Test
 	void untouchedSlidersPreserveFractionalValuesAndAllowExplicitZero() {
 		BattleMusicConfig config = new BattleMusicConfig();
 		config.heavyHealthThreshold = 6.5;
@@ -43,10 +56,10 @@ class SettingInputsTest {
 
 	@Test
 	void staleSavedSplitDoesNotBlockUnrelatedSavesOrStartInspection() {
-		Function<String, Optional<String>> validate = SettingInputs.seekValidator("42.5", () -> {
+		Function<String, Optional<String>> validate = SettingInputs.seekValidator("0:42.5", () -> {
 			throw new AssertionError("Should inspect only newly entered valid timestamps");
 		}, Runnable::run);
-		assertFalse(validate.apply("42.5").isPresent());
+		assertFalse(validate.apply("0:42.5").isPresent());
 		assertFalse(validate.apply("").isPresent());
 		assertTrue(validate.apply("NaN").isPresent());
 		assertTrue(validate.apply("-1").isPresent());
@@ -61,15 +74,15 @@ class SettingInputsTest {
 		MusicChannel.TrackFormat format = MusicChannel.inspectTrack(song).get(5, TimeUnit.SECONDS);
 		CompletableFuture<MusicChannel.TrackFormat> result = new CompletableFuture<>();
 		Queue<Runnable> tasks = new ArrayDeque<>();
-		Function<String, Optional<String>> validate = SettingInputs.seekValidator("42.5", () -> result, tasks::add);
-		Optional<String> pending = validate.apply("0.5");
+		Function<String, Optional<String>> validate = SettingInputs.seekValidator("0:42.5", () -> result, tasks::add);
+		Optional<String> pending = validate.apply("0:00.5");
 		assertTrue(pending.isPresent());
 		result.complete(format);
-		assertEquals(pending, validate.apply("0.5"));
+		assertEquals(pending, validate.apply("0:00.5"));
 		tasks.remove().run();
-		assertFalse(validate.apply("0.5").isPresent());
-		assertTrue(validate.apply("1.5").isPresent());
-		assertFalse(validate.apply("42.5").isPresent());
+		assertFalse(validate.apply("0:00.5").isPresent());
+		assertTrue(validate.apply("0:01.5").isPresent());
+		assertFalse(validate.apply("0:42.5").isPresent());
 	}
 
 	@Test
@@ -77,7 +90,7 @@ class SettingInputsTest {
 		CompletableFuture<MusicChannel.TrackFormat> rejected = new CompletableFuture<>();
 		rejected.completeExceptionally(new IllegalStateException("test failure"));
 		Function<String, Optional<String>> validate = SettingInputs.seekValidator("", () -> rejected, Runnable::run);
-		assertTrue(validate.apply("0.2").get().contains("Could not read"));
+		assertTrue(validate.apply("0:00.2").get().contains("Could not read"));
 		assertFalse(validate.apply("").isPresent());
 	}
 }
