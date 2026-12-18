@@ -247,10 +247,14 @@ final class ClientScenarios {
 		String[] commands = new String[count];
 		for (int i = 0; i < count; i++) {
 			double angle = 2 * Math.PI * i / count;
-			commands[i] = "summon minecraft:" + id + " " + (0.5 + Math.cos(angle)) + " 100 "
-					+ (0.5 + Math.sin(angle)) + " {Size:1,size:1,PersistenceRequired:1b}";
+			// Brigadier cannot parse scientific notation for coordinates near zero.
+			commands[i] = String.format(java.util.Locale.ROOT,
+					"summon minecraft:%s %.4f 100 %.4f {Size:1,size:1,PersistenceRequired:1b}",
+					id, 0.5 + Math.cos(angle), 0.5 + Math.sin(angle));
 		}
 		server.command(commands);
+		String name = id.equals("slime") ? "Slime" : "MagmaCube";
+		client.await(count + " live " + id + " mobs", 10, () -> client.livingEntities(name).size() == count);
 	}
 
 	private long startFrame(String track) throws Exception {
@@ -771,14 +775,16 @@ final class ClientScenarios {
 
 		int heavyIndex = audio.count();
 		summonBoss(4);
-		awaitBossAt(4);
-		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
+		// Check overlap before waiting for a full audio block, which may take
+		// several render ticks on a software-rendered client.
 		client.await("overlapping gains in opposite directions", 8, () -> {
 			float outgoing = gain(channelPlaying("regular.ogg"));
 			float incoming = gain(channelPlaying("heavy.ogg"));
 			return regular.isOpen() && outgoing > 0 && incoming > 0 && Math.abs(outgoing + incoming - 1f) < 0.02f;
 		});
 		report.observe(client.onClient(client::snapshot));
+		awaitBossAt(4);
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
 		awaitClosed(regular);
 		require(heavy.isOpen(), "Heavy playback must survive the end of the crossfade");
 
