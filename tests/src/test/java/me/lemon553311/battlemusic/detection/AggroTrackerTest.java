@@ -70,6 +70,37 @@ class AggroTrackerTest {
 	}
 
 	@Test
+	void aHopTowardAKnockedBackPlayerCountsEvenWhenTheGapGrows() {
+		Mob slime = contactMob("minecraft:slime", 1);
+		Mob cube = contactMob("minecraft:magma_cube", 1);
+		hostileAt(1); // stationary control
+		tracker.update(player, world, 1);
+		player.setPos(-3, 0, 0);
+		tracker.update(player, world, 2);
+		assertEquals(0, tracker.getAggroCount(), "knockback alone must not trigger music");
+		slime.setPos(0.5, 1.0, 0);
+		cube.setPos(0.6, 2.0, 0);
+		tracker.update(player, world, 3);
+		assertEquals(2, tracker.getAggroCount(), "both mobs pursued the player through the air");
+		player.setPos(-1, 0, 0);
+		tracker.update(player, world, 4);
+		assertEquals(2, tracker.getAggroCount(), "walking back toward a stationary mob");
+	}
+
+	@Test
+	void aChaseAtConstantDistanceStaysActive() {
+		Mob pursuer = hostileAt(6);
+		hostileAt(9); // stationary control
+		for (int tick = 0; tick <= 150; tick++) {
+			player.setPos(-0.1 * tick, 0, 0);
+			pursuer.setPos(6 - 0.1 * tick, 0, 0);
+			tracker.update(player, world, tick);
+			assertEquals(tick < 4 ? 0 : 1, tracker.getAggroCount(), "chase tick " + tick);
+		}
+		assertEquals(2, tracker.getLastInRangeCount());
+	}
+
+	@Test
 	void contactRequiresTheRightSpeciesRangeAimAndVisibility() {
 		Mob far = contactMob("minecraft:slime", 3);
 		Mob zombie = contactMob("minecraft:zombie", 1);

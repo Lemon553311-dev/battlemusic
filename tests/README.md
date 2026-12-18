@@ -61,7 +61,7 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | Scenario | Evidence required |
 | --- | --- |
 | Startup | A connected player on the platform and both fixture folders scanned |
-| Vanilla mob registry | Construct each enabled vanilla mob on the client and check its idle, approach and default boss classification. Report the exact mob IDs and disabled feature flags. |
+| Vanilla mob registry | Construct each enabled vanilla mob on the client. Check idle, retreat, approach, stopping, close idle, a close hop and default boss classification. Report the exact mob IDs and disabled feature flags. |
 | Enabled and radius | Cloth widget changes saved and reloaded, silence while disabled or out of range, audible stereo Wither playback, flush on disable |
 | Chat warnings | Inspect the actual client chat history after removing the fixtures. Verify the saved opt-out, one tutorial, folder destination, clickable Cloth settings, zero Frequency help, recovery from malformed JSON, issue URL and log folder after an output failure, and audible retry |
 | Optional and custom bosses | A Ravager ignored then recognized after enabling mini-bosses, and a cow recognized through the configured registry ID |

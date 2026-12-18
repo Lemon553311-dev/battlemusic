@@ -169,7 +169,7 @@ final class ClientScenarios {
 		client.onClient(() -> {
 			Object config = client.config();
 			Object source = defaults ? config.getClass().getConstructor().newInstance() : client.savedConfig();
-			for (String key : new String[] {"aggroMobCount", "resumeAggroMobCount", "heavyAggroMobCount",
+			for (String key : new String[] {"detectionRadius", "aggroMobCount", "resumeAggroMobCount", "heavyAggroMobCount",
 					"battleResumeEnabled", "resumeWithinSeconds", "requireLineOfSight", "fadeOutDurationSeconds"}) {
 				RunningClient.field(config, key).set(config, read(source, key));
 			}
@@ -218,7 +218,11 @@ final class ClientScenarios {
 
 	private void testContactMobs() throws Exception {
 		mobSettings(true);
-		server.command("effect give @a minecraft:resistance 120 5 true", "gamemode survival @a",
+		// Keep real knockback and pursuit, but don't let a long chase knock the
+		// player off the edge of the floating test platform.
+		server.command("fill -23 100 -23 23 103 -23 minecraft:stone", "fill -23 100 23 23 103 23 minecraft:stone",
+				"fill -23 100 -22 -23 103 22 minecraft:stone", "fill 23 100 -22 23 103 22 minecraft:stone",
+				"effect give @a minecraft:resistance 120 5 true", "gamemode survival @a",
 				"tp @a 0.5 100 0.5");
 		int start = audio.count();
 		summonRing("slime", 5);
@@ -238,7 +242,7 @@ final class ClientScenarios {
 		require(startFrame("regular.ogg") == saved, "Magma cubes lost the slime fight's saved frame");
 		report.observe("close magma cubes resumed at " + saved + " " + client.onClient(client::snapshot));
 		server.command("gamemode creative @a", "tp @e[type=minecraft:magma_cube] 120 100 120",
-				"effect clear @a", "tp @a 0.5 100 0.5");
+				"effect clear @a", "tp @a 0.5 100 0.5", "fill -23 100 -23 23 103 23 minecraft:air");
 		client.await("no remaining cubes", 15, () -> aggro() == 0 && client.livingEntities("MagmaCube").isEmpty());
 		mobSettings(false);
 	}

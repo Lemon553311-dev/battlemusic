@@ -20,6 +20,20 @@ final class MobCoverage {
 
 	private MobCoverage() {}
 
+	private enum Motion {
+		IDLE(0, 8, 0), RETREAT(1, 9, 0), APPROACH(2, 7, 0), STOPPED(102, 7, 0),
+		CLOSE_IDLE(103, 1, 0), CLOSE_HOP(104, 1, 0.15);
+
+		final long tick;
+		final double distance, height;
+
+		Motion(long tick, double distance, double height) {
+			this.tick = tick;
+			this.distance = distance;
+			this.height = height;
+		}
+	}
+
 	static String check(RunningClient client) throws Exception {
 		Class<?> entity = client.type("net.minecraft.world.entity.Entity");
 		Class<?> mob = client.type("net.minecraft.world.entity.Mob");
@@ -82,15 +96,18 @@ final class MobCoverage {
 				// Current clients assign IDs when the server adds a mob to the world.
 				invoke(setId, instance, nextId--);
 				require((Boolean) invoke(isBoss, bosses, instance) == BOSSES.contains(id), "Unexpected boss status");
-				call(tracker, "clear");
-				for (int step = 0; step < 2; step++) {
-					invoke(setPos, instance, x, y, z - 8 + step);
+				for (Motion motion : Motion.values()) {
+					// Start close contact separately so teleporting in cannot count as pursuit.
+					if (motion == Motion.IDLE || motion == Motion.CLOSE_IDLE) call(tracker, "clear");
+					invoke(setPos, instance, x, y + motion.height, z - motion.distance);
 					invoke(face, instance, 0f);
-					invoke(evaluate, tracker, player, world, (long) step, Collections.singletonList(instance));
+					invoke(evaluate, tracker, player, world, motion.tick, Collections.singletonList(instance));
 					boolean signalled = ((Number) call(tracker, "getLastAggroSignalCount")).intValue() == 1;
-					boolean expected = id.equals("warden") || (step == 1 && enemy.isInstance(instance) && !id.equals("enderman"));
-					require(signalled == expected, "Unexpected " + (step == 0 ? "idle" : "approach") + " signal");
-					if (step == 1) (signalled ? attackers : quiet).add(id);
+					boolean expected = id.equals("warden")
+							|| (motion == Motion.APPROACH && enemy.isInstance(instance) && !id.equals("enderman"))
+							|| (motion == Motion.CLOSE_HOP && (id.equals("slime") || id.equals("magma_cube")));
+					require(signalled == expected, motion + " signalled=" + signalled + ", expected=" + expected);
+					if (motion == Motion.APPROACH) (signalled ? attackers : quiet).add(id);
 				}
 			} catch (Exception | AssertionError failure) {
 				failures.add(key + " " + failure);
