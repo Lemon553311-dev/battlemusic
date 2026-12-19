@@ -429,7 +429,6 @@ public class MusicChannel {
 				stalled = 0;
 			} else if (!line.isOpen() || ++stalled >= MAX_STALLED_WRITES) {
 				// Let the state machine retry the device. The track is still valid.
-				current.outputFailed = true;
 				throw new LineUnavailableException("Audio output stopped accepting samples");
 			} else {
 				Thread.sleep(10L);
@@ -536,7 +535,12 @@ public class MusicChannel {
 					bytes[i * 2] = (byte) sample;
 					bytes[i * 2 + 1] = (byte) (sample >> 8);
 				}
-				writeChunk(current, line, bytes, count * 2);
+				try {
+					writeChunk(current, line, bytes, count * 2);
+				} catch (LineUnavailableException | RuntimeException | LinkageError e) {
+					current.outputFailed = true;
+					throw e;
+				}
 				if (!awaitPlayback(current, true)) return;
 				if (current.heavyRequested) continue;
 

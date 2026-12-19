@@ -128,6 +128,7 @@ if (providers.gradleProperty("battleMusicClientTest").isPresent) {
 
 tasks {
 	processResources {
+		from(rootProject.file("LICENSE"))
 		val props = mapOf(
 			"id" to project.property("mod.id"),
 			"name" to project.property("mod.name"),

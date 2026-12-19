@@ -140,7 +140,9 @@ public final class WarningCues {
 			pausedAt = 0;
 		}
 		if (config.oneTotemWarning) {
-			totemPending = edge.update(activated, countTotems(player));
+			int equipped = (isTotem(player.getMainHandItem()) ? 1 : 0)
+					+ (isTotem(player.getOffhandItem()) ? 1 : 0);
+			totemPending = edge.update(activated, countTotems(player), equipped);
 		} else {
 			edge.reset();
 		}

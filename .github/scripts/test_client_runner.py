@@ -94,6 +94,25 @@ class ClientRunnerTest(unittest.TestCase):
                 self.assertEqual(expected, suite.get("failures") == "0")
                 self.assertEqual(len(suite.findall(".//failure")), int(suite.get("failures")))
 
+    def test_only_the_known_forge_bootstrap_race_is_retried(self):
+        installed = runpy.run_path(str(Path(__file__).with_name("installed-test.py")))
+        is_transient = installed["_is_transient_launcher_failure"]
+        trace = (
+            'Exception in thread "main" java.util.ConcurrentModificationException\n'
+            ' at MC-BOOTSTRAP/com.electronwill.nightconfig.core@3.6.4/com.electronwill.nightconfig.core.ConfigSpec.correct(ConfigSpec.java:655)\n'
+            ' at MC-BOOTSTRAP/fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.loadFrom(FMLConfig.java:54)\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "run"
+            log = Path(tmp) / "launch.log"
+            log.write_text(trace)
+            self.assertTrue(is_transient(log, game))
+            for other in (trace.replace("42.0.9", "other"), trace.replace("ConfigSpec.correct", "Other"),
+                          trace.replace("ConcurrentModificationException", "RuntimeException"),
+                          "BattleMusicClient started\n" + trace):
+                log.write_text(other)
+                self.assertFalse(is_transient(log, game))
+
     def test_installed_transient_launcher_detection(self):
         installed = runpy.run_path(str(Path(__file__).with_name("installed-test.py")))
         is_transient = installed["_is_transient_launcher_failure"]
@@ -112,17 +131,4 @@ class ClientRunnerTest(unittest.TestCase):
             (game / "logs" / "latest.log").unlink()
 
             (game / "crash-reports" / "crash.txt").write_text("boom\n")
-            self.assertFalse(is_transient(log, game))
-            (game / "crash-reports" / "crash.txt").unlink()
-
-            log.write_text(
-                "Exception in thread \"main\" java.util.ConcurrentModificationException\n"
-                "\tat java.base/java.util.HashMap$HashIterator.nextNode(HashMap.java:1597)\n"
-                "\tat MC-BOOTSTRAP/com.electronwill.nightconfig.core@3.6.4/com.electronwill.nightconfig.core.ConfigSpec.correct(ConfigSpec.java:655)\n"
-                "\tat MC-BOOTSTRAP/fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.loadFrom(FMLConfig.java:54)\n"
-                "\tat MC-BOOTSTRAP/fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.load(FMLConfig.java:63)\n"
-            )
-            self.assertTrue(is_transient(log, game))
-
-            log.write_text("Exception in thread \"main\" java.util.ConcurrentModificationException\n\tat me.lemon553311.battlemusic.BattleMusicClient.init(BattleMusicClient.java:71)\n")
             self.assertFalse(is_transient(log, game))

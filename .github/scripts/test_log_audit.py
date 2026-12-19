@@ -118,6 +118,17 @@ class LogAuditTests(unittest.TestCase):
             bad = log_audit.audit_installed_dir("1.21.8-neoforge-21.8.27", root)
             self.assertTrue(log_audit._has_critical_failure(bad))
 
+    def test_installed_gate_rejects_unclassified_errors_after_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "passed.txt").write_text("ok")
+            (root / "latest.log").write_text(
+                "[12:34:56] [Render thread/ERROR] [minecraft/SoundEngine]: Failed to load a custom sound resource\n"
+            )
+            report = log_audit.audit_installed_dir("1.21.8-fabric", root)
+            self.assertFalse(report.ok)
+            self.assertEqual(["unclassified-runtime-error"], [f.rule for f in report.unexpected_errors])
+
     def test_user_properties_401_stack_and_standalone_caused_by_failure(self):
         lines = [
             "[10:26:41] [Download-2/ERROR] (Minecraft) Failed to fetch user properties",

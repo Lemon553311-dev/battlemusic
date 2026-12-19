@@ -64,6 +64,7 @@ fun mcAtLeast(minVersion: String): Boolean {
 
 tasks {
 	processResources {
+		from(rootProject.file("LICENSE"))
 		val props = mapOf(
 			"version" to modVersion,
 			"name" to project.property("mod.name"),
