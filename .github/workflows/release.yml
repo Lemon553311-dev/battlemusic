@@ -219,14 +219,14 @@ jobs:
             --target "${{ matrix.game }}-${{ matrix.loader }}" \
             --path "build/installed-tests/${{ matrix.game }}" \
             --json-out "build/installed-tests/${{ matrix.game }}/log-audit.json" \
-            --fail-on-critical-only
+            --fail-on-unexpected
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: installed-${{ matrix.game }}-${{ matrix.loader }}
           path: |
             build/installed-tests/*/log-audit.json
-            build/installed-tests/*/*/launch.log
+            build/installed-tests/*/*/launch*.log
             build/installed-tests/*/*/passed.txt
             build/installed-tests/*/*/run/logs/
             build/installed-tests/*/*/run/crash-reports/

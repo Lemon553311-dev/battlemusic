@@ -22,6 +22,8 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -344,6 +346,78 @@ class BattleStateMachineTest {
 		assertEquals(0f, regular.getTargetGain(), "only the second player hit moved the deadline");
 	}
 
+	private void bystanderHit(float health) {
+		Player bystander = new Player();
+		bystander.setPos(0, 0, -2);
+		world.addEntity(bystander);
+		bystander.swinging = true;
+		player.setHealth(health);
+		player.hurtTime = 10;
+		tick();
+		bystander.swinging = false;
+	}
+
+	@Test
+	void correctedBystanderHitCannotStartMusicOnSyncedClients() {
+		tick();
+		bystanderHit(14f);
+		player.hurtTime--;
+		player.setLastDamageSource(new DamageSource(null));
+		for (int i = 0; i < 6; i++) tick();
+		assertEquals(Boolean.getBoolean("battleMusic.syncedDamage") ? 0 : 1, regular.starts);
+	}
+
+	@Test
+	void correctedBystanderHitDoesNotExtendAnExistingDuel() {
+		config.playerCombatTimeoutSeconds = 2;
+		beginPvpBattle();
+		player.hurtTime = 0;
+		for (int i = 0; i < 4; i++) tick();
+		bystanderHit(3f);
+		player.setLastDamageSource(new DamageSource(null));
+		player.hurtTime--;
+		tick();
+		tick();
+		assertEquals(1f, regular.getTargetGain(), "the original duel still has time left");
+		tick();
+		assertEquals(Boolean.getBoolean("battleMusic.syncedDamage") ? 0f : 1f, regular.getTargetGain());
+	}
+
+	@Test
+	void unconfirmedMeleeStillPlaysAfterTheSourceWindow() {
+		tick();
+		bystanderHit(14f);
+		for (int i = 0; i < 6; i++) {
+			player.hurtTime--;
+			tick();
+		}
+		assertEquals(1, regular.starts);
+		assertEquals(1f, regular.getTargetGain());
+	}
+
+	@Test
+	void invalidSplitsReportEachFilenameEvenOnConsecutiveAttempts() {
+		config.seekMode = true;
+		for (Path file : List.of(regularTrack, heavyTrack)) {
+			BattleMusicConfig.SongSetting setting = new BattleMusicConfig.SongSetting();
+			setting.seekSeconds = 5.0;
+			config.songSettings.put(library.keyFor(file), setting);
+		}
+		List<Path> notices = new ArrayList<>();
+		battle = new BattleStateMachine(config, engine, library,
+				new ChatWarnings(config, library, (problem, file) -> {
+					if (problem == ChatWarnings.Problem.BAD_SEEK) notices.add(file);
+				}), () -> now, regular, heavy);
+		addAggressiveMob();
+		addAggressiveMob();
+		regular.invalidSplit = true;
+		tick();
+		tick();
+		tick();
+		assertEquals(2, notices.size());
+		assertTrue(notices.contains(regularTrack) && notices.contains(heavyTrack));
+	}
+
 	@Test
 	void defaultPvpPoolPlaysHeavyFolder() {
 		beginPvpBattle();
@@ -559,6 +633,7 @@ class BattleStateMachineTest {
 		player.setHealth(10f);
 		tick();
 		attacker.swinging = true;
+		player.setLastDamageSource(new DamageSource(attacker));
 		player.setHealth(4f);
 		player.hurtTime = 10;
 		tick();
@@ -592,6 +667,7 @@ class BattleStateMachineTest {
 		private boolean stopAtZero;
 		private Double split;
 		private double offset;
+		private boolean invalidSplit;
 		private boolean failNextSeek;
 		private boolean failed;
 
@@ -620,7 +696,7 @@ class BattleStateMachineTest {
 		public boolean startSeek(Path track, double seekSeconds, boolean heavy, long frame) {
 			start(track, true, frame, 0.0);
 			split = seekSeconds;
-			failed = failNextSeek;
+			failed = failNextSeek || invalidSplit;
 			failNextSeek = false;
 			return true;
 		}
@@ -649,6 +725,7 @@ class BattleStateMachineTest {
 		@Override public Double getSeekSeconds() { return split; }
 		@Override public Path getLoaded() { return track; }
 		@Override public boolean isReady() { return track != null && !failed; }
+		@Override public boolean hasInvalidSeekPoint() { return failed && invalidSplit; }
 		@Override public boolean isFinished() { return track == null || failed; }
 		@Override public long getPlaybackFrame() { return playbackFrame; }
 	}

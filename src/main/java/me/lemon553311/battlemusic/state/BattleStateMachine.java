@@ -36,7 +36,6 @@ public class BattleStateMachine {
 
 	private static final long LIBRARY_RETRY_TICKS = 20L;
 	private static final long PLAYBACK_RETRY_TICKS = 40L;
-	private static final long PROBLEM_NOTICE_TICKS = 200L;
 	private static final double DEATH_HOLD_MAX_SECONDS = 15.0;
 
 	private final BattleMusicConfig config;
@@ -59,7 +58,6 @@ public class BattleStateMachine {
 	private MusicChannel pendingChannel;
 	private boolean continuingPlaylist;
 	private long nextTrackAttemptTick;
-	private long nextProblemNoticeTick;
 	// Null in Heavy Playlist mode. An encounter keeps its original seek points.
 	private Map<Path, Double> battleSeekPoints;
 
@@ -186,7 +184,7 @@ public class BattleStateMachine {
 		damage.update(player, world, clientTick);
 		if (!config.playerDamageTriggerEnabled) {
 			playerCombatSecondsLeft = 0.0;
-		} else if (damage.receivedThisTick() && (damage.isTriggered() || playerCombatSecondsLeft > 0.0)) {
+		} else if (damage.consumeCombatRefresh(clientTick, playerCombatSecondsLeft > 0.0)) {
 			playerCombatSecondsLeft = config.playerCombatTimeoutSeconds;
 		} else {
 			playerCombatSecondsLeft = Math.max(0.0, playerCombatSecondsLeft - dt);
@@ -406,8 +404,8 @@ public class BattleStateMachine {
 			chatWarnings.report(Problem.AUDIO, null);
 			return;
 		}
-		if (track == null || clientTick < nextProblemNoticeTick) return;
-		nextProblemNoticeTick = clientTick + PROBLEM_NOTICE_TICKS;
+		// ChatWarnings deduplicates per file. A rejected track may never be retried.
+		if (track == null) return;
 		chatWarnings.report(invalidSeekPoint ? Problem.BAD_SEEK
 				: playable ? Problem.PLAYBACK : Problem.BAD_TRACK, track);
 	}

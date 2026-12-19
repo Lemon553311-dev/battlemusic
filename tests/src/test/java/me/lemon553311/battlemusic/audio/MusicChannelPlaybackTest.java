@@ -108,6 +108,7 @@ class MusicChannelPlaybackTest {
 		assertTrue(line.awaitClosed());
 		assertFalse(line.wasDrained());
 		assertFalse(channel.completedNaturally());
+		assertTrue(channel.hasOutputFailure());
 		assertFalse(channel.isAudible());
 		assertTrue(MusicLibrary.isPlayable(song));
 		channel = new MusicChannel(engine, "test", info -> new RecordingAudioLine(false));

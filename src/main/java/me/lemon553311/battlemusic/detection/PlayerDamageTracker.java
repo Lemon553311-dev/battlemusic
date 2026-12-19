@@ -83,6 +83,20 @@ public class PlayerDamageTracker {
 		return receivedThisTick;
 	}
 
+	// Only the pending hit can still be corrected. On clients with damage
+	// sources, give a provisional swing a chance to be confirmed or vetoed
+	// before changing playback or extending an existing duel.
+	public boolean consumeCombatRefresh(long now, boolean inCombat) {
+		if (pendingHit == null || !pendingHit.attributed) return false;
+		if (receivedThisTick && (triggered || inCombat)) pendingHit.refresh = true;
+		if (!pendingHit.refresh) return false;
+		//? if >=1.19.4 {
+		if (pendingHit.source == Source.UNKNOWN && now - pendingHit.tick <= SYNC_TICKS) return false;
+		//?}
+		pendingHit.refresh = false;
+		return true;
+	}
+
 	// pvp damage received within the rolling window, in HP
 	public double getRecentDamageHp() {
 		return recentDamage;
@@ -149,7 +163,10 @@ public class PlayerDamageTracker {
 		// Older servers can deliver the attack before the attacker's swing.
 		// Never reverse a known non-player source or a fall/fire veto.
 		if (pendingHit != null && pendingHit.allowLateSwing && !pendingHit.attributed
-				&& pendingHit.source == Source.UNKNOWN && now - pendingHit.tick <= SYNC_TICKS
+				&& pendingHit.source == Source.UNKNOWN
+				// Beyond the usual packet skew, require an uninterrupted hurt
+				// animation. The pending hit already expires at LATENCY_TICKS.
+				&& (now - pendingHit.tick <= SYNC_TICKS || pendingHit.countdownTicks == now - pendingHit.tick)
 				&& lastMeleeThreatTick == now && !environmentalCauseActive(player)) {
 			pendingHit.attributed = true;
 			creditPendingHit();
@@ -174,14 +191,18 @@ public class PlayerDamageTracker {
 			if (e instanceof Player) {
 				Player other = (Player) e;
 				//? if >=26.3 {
-				/*if (other.isAlive() && other.isSwinging()
-						&& other.distanceToSqr(self) <= reachSq
-						&& facingToward(other, self)) {
+				/*boolean swinging = other.isSwinging();
 				*///?} else {
-				if (other.isAlive() && other.swinging
-						&& other.distanceToSqr(self) <= reachSq
-						&& facingToward(other, self)) {
+				boolean swinging = other.swinging;
 				//?}
+				if (!other.isAlive() || !swinging) continue;
+				double distanceSq = other.distanceToSqr(self);
+				boolean facing = facingToward(other, self);
+				if (config.debug && self.hurtTime > 0) {
+					BattleMusicClient.debug("Swing tick {}: player={} distanceSq={} facing={} hurt={} environmental={}",
+							now, other.getId(), distanceSq, facing, self.hurtTime, environmentalCauseActive(self));
+				}
+				if (distanceSq <= reachSq && facing) {
 					lastMeleeThreatTick = now;
 					lastMeleeAttackerId = other.getId();
 				}
@@ -237,7 +258,10 @@ public class PlayerDamageTracker {
 				&& (hpLoss == 0 || pendingHit.health == 0)
 				&& (absorptionLoss == 0 || pendingHit.absorption == 0)
 				&& (source == Source.UNKNOWN || pendingHit.source == Source.UNKNOWN)
-				&& (!environmental || pendingHit.source == Source.OTHER)
+				// Burning or falling cannot veto a known player hit when the
+				// missing amount arrives during the same hurt animation.
+				&& (!environmental || pendingHit.source == Source.OTHER
+						|| (pendingHit.source == Source.PLAYER && !hit && pendingHit.countdownTicks == now - pendingHit.tick))
 				// A health update may raise hurtTime again as part of the same hit.
 				&& (!hit || !pendingHit.hurt || source != Source.UNKNOWN || loss);
 		if (!join) pendingHit = new DmgEvent(now);
@@ -343,6 +367,7 @@ public class PlayerDamageTracker {
 		Source source = Source.UNKNOWN;
 		boolean hurt;
 		boolean attributed;
+		boolean refresh;
 		boolean maskedByAbsorption;
 		boolean allowLateSwing;
 		int countdownTicks;
@@ -355,9 +380,12 @@ public class PlayerDamageTracker {
 		}
 
 		boolean matchesLateLoss(long now, float hpLoss, float absorptionLoss) {
-			if (!attributed || health != 0 || absorption != 0) return false;
-			if (maskedByAbsorption) return hpLoss == 0 && absorptionLoss > 0;
-			return hpLoss > 0 && absorptionLoss == 0 && countdownTicks == now - tick;
+			if (!attributed || (hpLoss > 0 && health > 0) || (absorptionLoss > 0 && absorption > 0)) return false;
+			if (absorptionLoss > 0 && !maskedByAbsorption) return false;
+			// A delayed absorption-only packet can arrive with a repeated
+			// animation. For a split hit, require the same countdown throughout.
+			if (hpLoss == 0 && health == 0) return true;
+			return countdownTicks == now - tick;
 		}
 	}
 }
