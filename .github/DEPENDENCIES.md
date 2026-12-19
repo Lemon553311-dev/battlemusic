@@ -16,7 +16,7 @@ Mojang, loader or build-tool transitive libraries.
   requires both reports for every declared target and checks the loader and
   mod coordinates against the Stonecutter pins. A development mod can raise
   the resolved Fabric Loader version above the one used by installation tests.
-  The job reports any such difference. Inspect the `dependency-inventory`
+  The job fails on any such difference. Inspect the `dependency-inventory`
   artifact to audit the resolved graph without submitting all 32
   Minecraft/loader trees to GitHub's dependency graph.
 - PRs, including Dependabot PRs, run the full [test suite](../tests/README.md).

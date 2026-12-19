@@ -535,7 +535,12 @@ public class MusicChannel {
 					bytes[i * 2] = (byte) sample;
 					bytes[i * 2 + 1] = (byte) (sample >> 8);
 				}
-				writeChunk(current, line, bytes, count * 2);
+				try {
+					writeChunk(current, line, bytes, count * 2);
+				} catch (LineUnavailableException | RuntimeException | LinkageError e) {
+					current.outputFailed = true;
+					throw e;
+				}
 				if (!awaitPlayback(current, true)) return;
 				if (current.heavyRequested) continue;
 

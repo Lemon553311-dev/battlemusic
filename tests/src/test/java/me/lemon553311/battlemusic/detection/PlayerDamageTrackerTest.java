@@ -276,6 +276,69 @@ class PlayerDamageTrackerTest {
 	}
 
 	@Test
+	void swingCanTrailDamageThroughTheLastContinuousHurtTick() {
+		for (int delay : new int[] {4, 8, 9}) {
+			tracker.clear();
+			self.setHealth(20f);
+			self.hurtTime = 0;
+			tracker.update(self, world, 1);
+			self.setHealth(19f);
+			self.hurtTime = 10;
+			tracker.update(self, world, 2);
+			for (int offset = 1; offset < delay; offset++) {
+				self.hurtTime--;
+				tracker.update(self, world, 2 + offset);
+			}
+			self.hurtTime--;
+			swingAt(2 + delay);
+			assertEquals(delay <= 8 ? 1.0 : 0.0, tracker.getRecentDamageHp());
+		}
+	}
+
+	@Test
+	void lateSwingCannotClaimAnInterruptedAnimation() {
+		tracker.update(self, world, 1);
+		self.setHealth(14f);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		self.hurtTime = 6;
+		swingAt(6);
+		assertEquals(0.0, tracker.getRecentDamageHp());
+	}
+
+	@Test
+	void burningDoesNotHideDelayedHealthFromAKnownAttacker() {
+		self.setOnFire(true);
+		tracker.update(self, world, 1);
+		playerHit(2);
+		self.hurtTime--;
+		self.setHealth(14f);
+		tracker.update(self, world, 3);
+		assertEquals(Boolean.getBoolean("battleMusic.syncedDamage") ? 6.0 : 1.0, tracker.getRecentDamageHp());
+	}
+
+	@Test
+	void splitHealthAndAbsorptionCanArriveInEitherOrderAcrossFourTicks() {
+		for (boolean healthFirst : new boolean[] {true, false}) {
+			tracker.clear();
+			self.setHealth(20f);
+			self.setAbsorptionAmount(4f);
+			self.hurtTime = 0;
+			tracker.update(self, world, 1);
+			playerHit(2);
+			for (int offset = 1; offset <= 4; offset++) {
+				self.hurtTime--;
+				if (offset == (healthFirst ? 1 : 4)) self.setHealth(18f);
+				if (offset == (healthFirst ? 4 : 1)) self.setAbsorptionAmount(0f);
+				tracker.update(self, world, offset + 2);
+			}
+			assertEquals(6.0, tracker.getRecentDamageHp());
+			assertTrue(tracker.isTriggered());
+			assertTrue(tracker.receivedThisTick());
+		}
+	}
+
+	@Test
 	void lateSwingCannotReclassifyKnownOrEnvironmentalDamage() {
 		tracker.update(self, world, 1);
 		if (Boolean.getBoolean("battleMusic.syncedDamage")) self.setLastDamageSource(new DamageSource(null));

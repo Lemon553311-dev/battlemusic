@@ -15,7 +15,7 @@ Mod that plays your music files during mob/PVP battles. Pretty cool stuff!
 - **Boss detection:** Triggers Heavy combat when bosses are in range, including optional mini-bosses (Elder Guardian, Ravager, Evoker, Piglin Brute) and any extra entity IDs configured.
 - **Battle resume:** if a new fight starts right after the last, it picks the track back up where it faded.
 - **Warning cues** can flash your own images and play a shared sound for low HP or one totem left.
-- **Configurable everything:** detection range, thresholds, fade times, pools, and more, editable in-game (req. ModMenu and Cloth Config) or via the JSON config.
+- **Configurable everything:** detection range, thresholds, fade times, pools, and more, editable in-game (req. Cloth Config, plus Mod Menu on Fabric) or via the JSON config.
 
 ## Dependencies
 

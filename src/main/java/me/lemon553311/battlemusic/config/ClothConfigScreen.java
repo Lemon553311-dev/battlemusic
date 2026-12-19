@@ -483,7 +483,7 @@ public final class ClothConfigScreen {
 			kids.add(roundedSlider(eb, "Frequency", savedWeight(c, key), 0, 100,
 					v -> setting(c, key).weight = v).setDefaultValue(50)
 					.setTextGetter(v -> txt(v == 0 ? "Never" : "Weight " + v))
-					.setTooltip(txt("Twice the weight means twice the chance of selection. Zero excludes the song. "
+					.setTooltip(txt("Higher weights favor a song. Immediate repeats are avoided when possible. Zero excludes the song. "
 							+ "Seek Mode compares songs with timestamps across both folders.")).build());
 
 			boolean unreadable = !MusicLibrary.isPlayable(path) || !Files.isReadable(path);

@@ -95,6 +95,29 @@ class DependencyTests(unittest.TestCase):
                 self.assertEqual([c.args for c in api.call_args_list],
                                  [(["g:n@2"], "reviewed"), (["g:n@2"], "malware")])
 
+    def test_review_rejects_changed_digest_on_existing_version(self):
+        before = self.temp / "before.xml"
+        after = self.temp / "after.xml"
+        before.write_text('<root><components><component group="g" name="same" version="1">'
+                          '<artifact name="same-1.jar"><sha256 value="aaa"/></artifact>'
+                          '</component></components></root>')
+        after.write_text('<root><components><component group="g" name="same" version="1">'
+                         '<artifact name="same-1.jar"><sha256 value="bbb"/></artifact>'
+                         '</component></components></root>')
+        with patch("review_gradle.advisories") as api:
+            self.assertFalse(review(before, after))
+            api.assert_not_called()
+
+    def test_advisories_paginates_past_first_page(self):
+        from review_gradle import advisories
+        page1 = json.dumps([{"ghsa_id": f"id-{i}"} for i in range(100)]).encode()
+        page2 = json.dumps([{"ghsa_id": "id-100"}]).encode()
+        with patch("review_gradle.subprocess.check_output", side_effect=[page1, page2]) as call:
+            found = advisories(["g:n@1"], "reviewed")
+        self.assertEqual(len(found), 101)
+        self.assertEqual(call.call_count, 2)
+        self.assertIn("page=2", call.call_args_list[1].args[0])
+
     def test_all_remote_actions_are_immutable(self):
         github = ROOT / ".github"
         for path in [*github.glob("workflows/*.y*ml"), *github.glob("actions/**/action.y*ml")]:

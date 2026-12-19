@@ -4,6 +4,7 @@ updates:
     directories:
       - "/"
       - "/.github/actions/setup-build"
+      - "/.github/actions/setup-jdk"
     schedule:
       interval: "weekly"
     groups:

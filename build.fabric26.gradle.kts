@@ -16,7 +16,7 @@ val modVersion: String = System.getenv("MOD_VERSION")
 	?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
 	?: property("mod.version") as String
 
-// Matches the historical Fabric "<mod>+<mc>" scheme used by build.gradle.kts.
+// Matches the "<mod>+<mc>-<loader>" scheme used by build.gradle.kts.
 version = "$modVersion+$mcVersion-fabric"
 base.archivesName = property("mod.id") as String
 
@@ -59,6 +59,7 @@ if (providers.gradleProperty("battleMusicClientTest").isPresent) {
 
 tasks {
 	processResources {
+		from(rootProject.file("LICENSE"))
 		val props = mapOf(
 			"id" to project.property("mod.id"),
 			"name" to project.property("mod.name"),

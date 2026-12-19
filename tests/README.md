@@ -131,6 +131,11 @@ point `HMC_JAR` at that file, set `GAME_JAVA_HOME` to the game's JDK,
 and keep JDK 25 on PATH. Pass one row of the installation matrix and the
 collected jar from its build target.
 
+The installed check fails on unexpected runtime errors even when the game
+reaches the startup marker. It retains the first launch log if it retries
+a pre-start download failure or Forge 42.0.9's NightConfig initialization
+race. The second launch must pass the same checks as a clean launch.
+
 The isolated Forge 1.16.4 game uses Temurin 8u312. Its launcher calls a Java
 constructor removed in 8u322. Keep the launcher itself on JDK 25. Fabric
 checks use the full distribution from Modrinth and verify the SHA-512 hash

@@ -31,6 +31,8 @@ def verify_jar(path, version, loader):
         bad = jar.testzip()
         if bad:
             raise ValueError(f"{path} failed CRC check at {bad}")
+        if "LICENSE" not in jar.namelist() or jar.read("LICENSE") != (ROOT / "LICENSE").read_bytes():
+            raise ValueError(f"{path} must include the complete project LICENSE")
         required = {MIXINS, BASE + "BattleMusicClient.class", BASE + "warning/WarningCues.class",
                     BASE + "chat/ChatWarnings.class", BASE + "chat/ClientChat.class",
                     BASE + "mixin/ClientPacketListenerMixin.class", BASE + "mixin/ChatSettingsMixin.class"}
@@ -133,17 +135,25 @@ TRANSIENT_LAUNCHER_ERROR_RE = re.compile(
     r")"
 )
 
+def _is_forge_nightconfig_race(text: str) -> bool:
+    return all(frame in text for frame in (
+        'Exception in thread "main" java.util.ConcurrentModificationException',
+        "com.electronwill.nightconfig.core@3.6.4/com.electronwill.nightconfig.core.ConfigSpec.correct(",
+        "fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.loadFrom(",
+    ))
+
 
 def _is_transient_launcher_failure(log: Path, game_dir: Path) -> bool:
+    # Retry only failures before the mod starts. A first-run race in the
+    # pinned Forge loader can interrupt NightConfig writing fml.toml.
     if any((game_dir / "crash-reports").glob("*")):
         return False
     latest = game_dir / "logs" / "latest.log"
-    if latest.is_file() and "Battle Music" in latest.read_text(errors="replace"):
-        return False
     text = log.read_text(errors="replace") if log.is_file() else ""
-    if "Battle Music" in text or "BattleMusicClient" in text:
-        return False
-    return bool(TRANSIENT_LAUNCHER_ERROR_RE.search(text))
+    for output in (text, latest.read_text(errors="replace") if latest.is_file() else ""):
+        if "Battle Music" in output or "BattleMusicClient" in output:
+            return False
+    return _is_forge_nightconfig_race(text) or bool(TRANSIENT_LAUNCHER_ERROR_RE.search(text))
 
 
 def build_agent(workspace):
@@ -198,8 +208,13 @@ def run(target, pin, api, jar):
             result = subprocess.run(command, cwd=workspace, env=env, stdout=stream, stderr=subprocess.STDOUT)
         if result.returncode == 0 and marker.is_file():
             break
-        if attempt == 0 and _is_transient_launcher_failure(log, game):
-            print(f"::warning::HeadlessMC download failed before mod startup for {target}; retrying in 10s.", flush=True)
+        if attempt == 0 and not marker.exists() and _is_transient_launcher_failure(log, game):
+            log_text = log.read_text(errors="replace")
+            log.rename(workspace / "launch-attempt-1.log")
+            fml_toml = game / "config" / "fml.toml"
+            if _is_forge_nightconfig_race(log_text) and fml_toml.is_file():
+                fml_toml.unlink()
+            print(f"::warning::Transient launcher failure before mod startup for {target}. Retrying once in 10s.", flush=True)
             time.sleep(10)
             continue
         break
@@ -209,7 +224,7 @@ def run(target, pin, api, jar):
     print(marker.read_text())
     import log_audit
     audit = log_audit.audit_installed_dir(target, workspace)
-    if log_audit._has_critical_failure(audit):
+    if not audit.ok:
         raise RuntimeError(log_audit.render_markdown_summary([audit]))
 
 

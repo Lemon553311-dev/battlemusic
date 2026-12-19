@@ -118,6 +118,17 @@ class LogAuditTests(unittest.TestCase):
             bad = log_audit.audit_installed_dir("1.21.8-neoforge-21.8.27", root)
             self.assertTrue(log_audit._has_critical_failure(bad))
 
+    def test_installed_gate_rejects_unclassified_errors_after_startup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "passed.txt").write_text("ok")
+            (root / "latest.log").write_text(
+                "[12:34:56] [Render thread/ERROR] [minecraft/SoundEngine]: Failed to load a custom sound resource\n"
+            )
+            report = log_audit.audit_installed_dir("1.21.8-fabric", root)
+            self.assertFalse(report.ok)
+            self.assertEqual(["unclassified-runtime-error"], [f.rule for f in report.unexpected_errors])
+
     def test_user_properties_401_stack_and_standalone_caused_by_failure(self):
         lines = [
             "[10:26:41] [Download-2/ERROR] (Minecraft) Failed to fetch user properties",
@@ -248,6 +259,17 @@ class LogAuditTests(unittest.TestCase):
         log_audit.scan_log_lines(standalone_json_error, "latest.log", bad_report, is_client_test=True)
         self.assertFalse(bad_report.ok)
         self.assertEqual([f.rule for f in bad_report.unexpected_errors], ["unclassified-runtime-error"])
+
+    def test_single_line_ci_rule_does_not_swallow_following_exception(self):
+        lines = [
+            "(node:123) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues.",
+            "Caused by: java.io.EOFException: unexpected end of stream",
+        ]
+        report = log_audit.AuditReport(target="26.4-fabric", kind="client")
+        log_audit.scan_log_lines(lines, "runner.log", report, is_client_test=True)
+        self.assertFalse(report.ok)
+        self.assertEqual([f.rule for f in report.ci_environment_limitations], ["node-buffer-deprecation"])
+        self.assertEqual([f.rule for f in report.unexpected_errors], ["unclassified-runtime-error"])
 
 
 if __name__ == "__main__":

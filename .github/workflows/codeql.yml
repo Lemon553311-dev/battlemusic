@@ -57,13 +57,16 @@ jobs:
           target: 1.16.5-fabric
         - language: java-kotlin
           build-mode: manual
+          target: 1.20.1-forge
+        - language: java-kotlin
+          build-mode: manual
           target: 1.21.8-fabric
         - language: java-kotlin
           build-mode: manual
           target: 1.21.8-neoforge
         - language: java-kotlin
           build-mode: manual
-          target: 26.2-fabric
+          target: 26.4-fabric
         # CodeQL supports the following values keywords for 'language': 'actions', 'c-cpp', 'csharp', 'go', 'java-kotlin', 'javascript-typescript', 'python', 'ruby', 'rust', 'swift'
         # Use `c-cpp` to analyze code written in C, C++ or both
         # Use 'java-kotlin' to analyze code written in Java, Kotlin or both
@@ -116,4 +119,3 @@ jobs:
       uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         category: "/language:${{ matrix.language }}/${{ matrix.target || 'all' }}"
-# im just adding this for no reason just cuz i like git commits and 300 git actions appearing its fun i think?

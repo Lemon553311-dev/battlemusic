@@ -187,6 +187,13 @@ CI_ENV_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
 )
 
+MULTILINE_CI_ENV_RULES: frozenset[str] = frozenset({
+    "offline-profile-key",
+    "offline-realms",
+    "offline-signaling",
+    "headless-vulkan-fallback",
+})
+
 GRADLE_RETRY_BOUNDARY_RE = re.compile(
     r"^(?:##\[warning\]|::warning::)?Gradle dependency or asset download failed\. Retrying in \d+ seconds\."
 )
@@ -417,7 +424,7 @@ def scan_log_lines(
                     ClassifiedFinding("ci_environment_limitations", rule_id, source_name, idx, scenario, text)
                 )
                 matched_ci = True
-                in_expected_ci_stack = True
+                in_expected_ci_stack = rule_id in MULTILINE_CI_ENV_RULES
                 in_expected_ci_html = False
                 expect_post_html_blank = False
                 break
