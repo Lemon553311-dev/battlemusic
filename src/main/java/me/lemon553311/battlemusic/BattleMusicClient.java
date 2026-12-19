@@ -61,7 +61,7 @@ public class BattleMusicClient implements ClientModInitializer {
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> onClientStopping());
 		ClientTickEvents.END_CLIENT_TICK.register(BattleMusicClient::onEndClientTick);
 
-		//music mute on l;eave
+		// Stop music on leave
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onDisconnect());
 	}
 	//?}

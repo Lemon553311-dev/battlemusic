@@ -33,8 +33,7 @@ val modVersion: String = System.getenv("MOD_VERSION")
 	?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
 	?: property("mod.version") as String
 
-// Fabric keeps the historical "<mod>+<mc>" scheme so published versions stay
-// stable; Forge/NeoForge get a loader suffix.
+// All targets use "<mod>+<mc>-<loader>" for unambiguous published version numbers.
 version = "$modVersion+$mcVersion-$loader"
 base.archivesName = property("mod.id") as String
 

@@ -14,7 +14,7 @@
 mod.id = "battlemusic"
 mod.name = "Battle Music"
 mod.group = "me.lemon553311.battlemusic"
-mod.version = "1.2.0"
+mod.version = "1.4"
 mod.modrinth_id = "battle-music"
 # NUMERIC CurseForge project id (from the "About Project" box), not the slug.
 mod.curseforge_id = "1595905"

@@ -249,6 +249,17 @@ class LogAuditTests(unittest.TestCase):
         self.assertFalse(bad_report.ok)
         self.assertEqual([f.rule for f in bad_report.unexpected_errors], ["unclassified-runtime-error"])
 
+    def test_single_line_ci_rule_does_not_swallow_following_exception(self):
+        lines = [
+            "(node:123) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues.",
+            "Caused by: java.io.EOFException: unexpected end of stream",
+        ]
+        report = log_audit.AuditReport(target="26.4-fabric", kind="client")
+        log_audit.scan_log_lines(lines, "runner.log", report, is_client_test=True)
+        self.assertFalse(report.ok)
+        self.assertEqual([f.rule for f in report.ci_environment_limitations], ["node-buffer-deprecation"])
+        self.assertEqual([f.rule for f in report.unexpected_errors], ["unclassified-runtime-error"])
+
 
 if __name__ == "__main__":
     unittest.main()

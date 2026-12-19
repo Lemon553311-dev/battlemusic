@@ -133,6 +133,13 @@ TRANSIENT_LAUNCHER_ERROR_RE = re.compile(
     r")"
 )
 
+FORGE_NIGHTCONFIG_RACE_RE = re.compile(
+    r"java\.util\.ConcurrentModificationException\s+"
+    r"(?:at [^\n]+\s+)*"
+    r"at [^\n]*com\.electronwill\.nightconfig\.core\.ConfigSpec\.correct\("
+    r"[\s\S]{0,600}net\.minecraftforge\.fml\.loading\.FMLConfig\.load"
+)
+
 
 def _is_transient_launcher_failure(log: Path, game_dir: Path) -> bool:
     if any((game_dir / "crash-reports").glob("*")):
@@ -143,7 +150,7 @@ def _is_transient_launcher_failure(log: Path, game_dir: Path) -> bool:
     text = log.read_text(errors="replace") if log.is_file() else ""
     if "Battle Music" in text or "BattleMusicClient" in text:
         return False
-    return bool(TRANSIENT_LAUNCHER_ERROR_RE.search(text))
+    return bool(TRANSIENT_LAUNCHER_ERROR_RE.search(text) or FORGE_NIGHTCONFIG_RACE_RE.search(text))
 
 
 def build_agent(workspace):
@@ -199,7 +206,12 @@ def run(target, pin, api, jar):
         if result.returncode == 0 and marker.is_file():
             break
         if attempt == 0 and _is_transient_launcher_failure(log, game):
-            print(f"::warning::HeadlessMC download failed before mod startup for {target}; retrying in 10s.", flush=True)
+            print(f"::warning::Transient startup failure before mod init for {target}; retrying in 10s.", flush=True)
+            log_text = log.read_text(errors="replace")
+            shutil.copyfile(log, workspace / "launch-attempt-0.log")
+            fml_toml = game / "config" / "fml.toml"
+            if FORGE_NIGHTCONFIG_RACE_RE.search(log_text) and fml_toml.is_file():
+                fml_toml.unlink()
             time.sleep(10)
             continue
         break

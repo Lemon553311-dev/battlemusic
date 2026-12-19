@@ -113,3 +113,16 @@ class ClientRunnerTest(unittest.TestCase):
 
             (game / "crash-reports" / "crash.txt").write_text("boom\n")
             self.assertFalse(is_transient(log, game))
+            (game / "crash-reports" / "crash.txt").unlink()
+
+            log.write_text(
+                "Exception in thread \"main\" java.util.ConcurrentModificationException\n"
+                "\tat java.base/java.util.HashMap$HashIterator.nextNode(HashMap.java:1597)\n"
+                "\tat MC-BOOTSTRAP/com.electronwill.nightconfig.core@3.6.4/com.electronwill.nightconfig.core.ConfigSpec.correct(ConfigSpec.java:655)\n"
+                "\tat MC-BOOTSTRAP/fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.loadFrom(FMLConfig.java:54)\n"
+                "\tat MC-BOOTSTRAP/fmlloader@1.19.1-42.0.9/net.minecraftforge.fml.loading.FMLConfig.load(FMLConfig.java:63)\n"
+            )
+            self.assertTrue(is_transient(log, game))
+
+            log.write_text("Exception in thread \"main\" java.util.ConcurrentModificationException\n\tat me.lemon553311.battlemusic.BattleMusicClient.init(BattleMusicClient.java:71)\n")
+            self.assertFalse(is_transient(log, game))

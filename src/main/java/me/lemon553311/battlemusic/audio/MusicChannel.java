@@ -429,6 +429,7 @@ public class MusicChannel {
 				stalled = 0;
 			} else if (!line.isOpen() || ++stalled >= MAX_STALLED_WRITES) {
 				// Let the state machine retry the device. The track is still valid.
+				current.outputFailed = true;
 				throw new LineUnavailableException("Audio output stopped accepting samples");
 			} else {
 				Thread.sleep(10L);

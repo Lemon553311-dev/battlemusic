@@ -31,6 +31,8 @@ def collect(cache):
     # classifiers for other operating systems, some of which no longer exist.
     rows = []
     for artifact in sorted(cache.glob("*/*/*/*/*")):
+        if not artifact.is_file():
+            continue
         group, module, version, _, name = artifact.relative_to(cache).parts
         with artifact.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
