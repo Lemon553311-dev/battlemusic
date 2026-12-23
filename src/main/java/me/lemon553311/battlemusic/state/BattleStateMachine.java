@@ -37,6 +37,7 @@ public class BattleStateMachine {
 	private static final long LIBRARY_RETRY_TICKS = 20L;
 	private static final long PLAYBACK_RETRY_TICKS = 40L;
 	private static final double DEATH_HOLD_MAX_SECONDS = 15.0;
+	private static final double VANILLA_MUTE_FADE_SECONDS = 1.0;
 
 	private final BattleMusicConfig config;
 	private final AudioEngine engine;
@@ -87,6 +88,9 @@ public class BattleStateMachine {
 	private Double resumeSeekSeconds;
 	private BasicFileAttributes resumeFileVersion;
 
+	private volatile float vanillaMusicGain = 1f;
+	private volatile boolean vanillaMusicSuppressed;
+
 	private long lastTickNanos = 0L;
 	private double debugAccum = 0.0;
 	// count ticks independently cuz time can stop apparently on servers
@@ -112,8 +116,7 @@ public class BattleStateMachine {
 		this.heavyChannel = heavyChannel;
 	}
 
-	public void onClientTick(LocalPlayer player, ClientLevel world, boolean clientPaused,
-			float musicVolume, Runnable stopVanillaMusic) {
+	public void onClientTick(LocalPlayer player, ClientLevel world, boolean clientPaused, float musicVolume) {
 		double dt = computeDeltaSeconds();
 
 		if (!engine.isReady()) return;
@@ -141,6 +144,7 @@ public class BattleStateMachine {
 			playerCombatWasHot = false;
 			damage.clear();
 			tickChannels(dt);
+			updateVanillaMusic(dt);
 			return;
 		}
 		if (paused) return;
@@ -161,11 +165,12 @@ public class BattleStateMachine {
 				}
 			}
 			tickChannels(dt);
-			suppressVanillaMusic(stopVanillaMusic);
+			updateVanillaMusic(dt);
 			return;
 		}
 		if (playerWasDead) {
 			clearCombat();
+			updateVanillaMusic(dt);
 			return;
 		}
 
@@ -244,13 +249,26 @@ public class BattleStateMachine {
 
 		if (battleActive) tickPlayback();
 		tickChannels(dt);
-		suppressVanillaMusic(stopVanillaMusic);
+		updateVanillaMusic(dt);
 	}
 
-	private void suppressVanillaMusic(Runnable stopVanillaMusic) {
-		if (regularChannel.isAudible() || heavyChannel.isAudible()) {
-			stopVanillaMusic.run();
+	private void updateVanillaMusic(double dt) {
+		boolean suppress = regularChannel.hasActiveTrack() || heavyChannel.hasActiveTrack();
+		vanillaMusicSuppressed = suppress;
+		float step = (float) (dt / VANILLA_MUTE_FADE_SECONDS);
+		if (suppress) {
+			vanillaMusicGain = Math.max(0f, vanillaMusicGain - step);
+		} else if (vanillaMusicGain < 1f) {
+			vanillaMusicGain = Math.min(1f, vanillaMusicGain + step);
 		}
+	}
+
+	public float getVanillaMusicGain() {
+		return vanillaMusicGain;
+	}
+
+	public boolean shouldHoldVanillaMusic() {
+		return vanillaMusicSuppressed || vanillaMusicGain < 1f;
 	}
 
 	private void startBattle(LocalPlayer player, boolean boss, boolean playerCombatHot, int count) {
@@ -568,6 +586,8 @@ public class BattleStateMachine {
 
 	public void reset() {
 		clearCombat();
+		vanillaMusicSuppressed = false;
+		vanillaMusicGain = 1f;
 		lastPlayer = null;
 		lastWorld = null;
 		lastTickNanos = 0L;
