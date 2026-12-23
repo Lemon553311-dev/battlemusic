@@ -680,13 +680,32 @@ final class RunningClient {
 		return ((Number) invoke(method, engine, volume, source)).floatValue();
 	}
 
+	private Object emptySound() throws Exception {
+		Class<?> soundManagerClass = type("net.minecraft.client.sounds.SoundManager");
+		for (String name : new String[] {"EMPTY_SOUND", "INTENTIONALLY_EMPTY_SOUND"}) {
+			try {
+				Field field = soundManagerClass.getDeclaredField(name);
+				field.setAccessible(true);
+				return field.get(null);
+			} catch (NoSuchFieldException ignored) {
+				// Renamed or removed in newer releases (e.g. 26.4).
+			}
+		}
+		Class<?> soundClass = type("net.minecraft.client.resources.sounds.Sound");
+		for (Field field : soundManagerClass.getDeclaredFields()) {
+			if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+					&& soundClass.isAssignableFrom(field.getType())) {
+				field.setAccessible(true);
+				return field.get(null);
+			}
+		}
+		return null;
+	}
+
 	Object dummySoundInstance(String soundSourceName) throws Exception {
 		Class<?> sourceClass = type("net.minecraft.sounds.SoundSource");
 		Object source = invoke(sourceClass.getMethod("valueOf", String.class), null, soundSourceName);
-		Class<?> soundManagerClass = type("net.minecraft.client.sounds.SoundManager");
-		Field emptyField = soundManagerClass.getDeclaredField("EMPTY_SOUND");
-		emptyField.setAccessible(true);
-		Object emptySound = emptyField.get(null);
+		Object emptySound = emptySound();
 		Class<?> soundInstanceClass = type("net.minecraft.client.resources.sounds.SoundInstance");
 		return java.lang.reflect.Proxy.newProxyInstance(
 				mod.getClassLoader(),
