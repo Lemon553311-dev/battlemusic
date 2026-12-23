@@ -304,6 +304,11 @@ public class MusicChannel {
 		return isReady() && !paused && currentGain * outputVolume * trackGain > 0.0001f;
 	}
 
+	/** True while this channel is actively outputting a non-muted track (independent of MC's slider). */
+	public boolean hasActiveTrack() {
+		return isReady() && !paused && currentGain * trackGain > 0.0001f;
+	}
+
 	public float getCurrentGain() {
 		return currentGain;
 	}

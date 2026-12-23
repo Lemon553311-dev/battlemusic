@@ -2,6 +2,7 @@ package me.lemon553311.battlemusic;
 
 import me.lemon553311.battlemusic.audio.AudioEngine;
 import me.lemon553311.battlemusic.audio.MusicLibrary;
+import me.lemon553311.battlemusic.audio.VanillaMusicRefresh;
 import me.lemon553311.battlemusic.chat.ChatWarnings;
 import me.lemon553311.battlemusic.chat.ClientChat;
 import me.lemon553311.battlemusic.config.BattleMusicConfig;
@@ -51,6 +52,7 @@ public class BattleMusicClient implements ClientModInitializer {
 	private static BattleStateMachine stateMachine;
 	private static WarningCues warningCues;
 	private static ChatWarnings chatWarnings;
+	private static float lastAppliedVanillaMusicGain = 1f;
 
 	//? if fabric {
 	@Override
@@ -78,6 +80,7 @@ public class BattleMusicClient implements ClientModInitializer {
         //audio engine
 		audioEngine = new AudioEngine();
 		stateMachine = new BattleStateMachine(config, audioEngine, library, chatWarnings);
+		lastAppliedVanillaMusicGain = 1f;
 
 		warningCues = new WarningCues(config, library.getRootFolder(), audioEngine);
 		warningCues.init();
@@ -117,9 +120,18 @@ public class BattleMusicClient implements ClientModInitializer {
 		chatWarnings.tick(connected && client.player != null && client.level != null, audioEngine.initFailed());
 		warningCues.onClientTick(client, connected);
 		stateMachine.onClientTick(connected ? client.player : null, connected ? client.level : null,
-				client.isPaused(), musicVolume,
-				() -> client.getMusicManager().stopPlaying());
+				client.isPaused(), musicVolume);
+		applyVanillaMusicGain(client);
 		warningCues.finishClientTick(client);
+	}
+
+	private static void applyVanillaMusicGain(Minecraft client) {
+		float gain = vanillaMusicGain();
+		if (gain == lastAppliedVanillaMusicGain) return;
+		lastAppliedVanillaMusicGain = gain;
+		if (client.getSoundManager() != null) {
+			((VanillaMusicRefresh) client.getSoundManager()).battlemusic$refreshVanillaMusicVolume();
+		}
 	}
 
 	/** left a world/server -> stop the music */
@@ -147,6 +159,16 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	public static BattleStateMachine stateMachine() {
 		return stateMachine;
+	}
+
+	public static float vanillaMusicGain() {
+		BattleStateMachine sm = stateMachine;
+		return sm == null ? 1f : sm.getVanillaMusicGain();
+	}
+
+	public static boolean shouldHoldVanillaMusic() {
+		BattleStateMachine sm = stateMachine;
+		return sm != null && sm.shouldHoldVanillaMusic();
 	}
 
 	public static void onTotemActivation(LocalPlayer player) {

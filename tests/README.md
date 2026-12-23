@@ -66,6 +66,7 @@ The agent, recording lines, generated world and fixtures stay outside the mod ja
 | Chat warnings | Inspect the actual client chat history after removing the fixtures. Verify the saved opt-out, one tutorial, folder destination, clickable Cloth settings, zero Frequency help, recovery from malformed JSON, issue URL and log folder after an output failure, and audible retry |
 | Optional and custom bosses | A Ravager ignored then recognized after enabling mini-bosses, and a cow recognized through the configured registry ID |
 | Threshold, visibility and fades | One Creeper stays below threshold, a wall blocks detection, two start Regular, both channels overlap during escalation and the final line fades closed |
+| Vanilla music mute | `SoundSource.MUSIC` fades smoothly to 0 during combat (exact 1× scaling, leaving `RECORDS` and the Music slider untouched), holds `MusicManager.tick()` and keeps any active music channel open at zero gain, then fades back to 1 after combat |
 | Swarm and resume | Three attackers force Heavy, the recorded PCM cursor matches the saved frame, one attacker reopens the same track at that frame |
 | Resume after song end | Four attackers stay quiet, five start a playlist, and the final short song drains during fade-out. Two attackers stay quiet, three restart audible Regular playback. |
 | Contact mobs | Five live slimes at close range start Regular and sustain it past the detection timers. Three magma cubes resume the saved frame after the fade. |

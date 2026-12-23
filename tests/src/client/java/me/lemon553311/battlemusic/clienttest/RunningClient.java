@@ -196,6 +196,7 @@ final class RunningClient {
 		result.append(" pvpHP=").append(call(read(state, "damage"), "getRecentDamageHp"));
 		result.append(" pvpSeconds=").append(read(state, "playerCombatSecondsLeft"));
 		result.append(" grace=").append(read(state, "graceSecondsLeft"));
+		result.append(" vanillaGain=").append(call(state, "getVanillaMusicGain"));
 		for (Object channel : channels()) {
 			result.append(" [").append(call(channel, "getLoaded"))
 					.append(" frame=").append(call(channel, "getPlaybackFrame"))
@@ -645,6 +646,77 @@ final class RunningClient {
 
 	Object savedConfig() throws Exception {
 		return invoke(config().getClass().getMethod("load"), null);
+	}
+
+	Object soundManager() throws Exception {
+		return call(minecraft, "getSoundManager");
+	}
+
+	Object soundEngine() throws Exception {
+		return read(soundManager(), "soundEngine");
+	}
+
+	Object musicManager() throws Exception {
+		return call(minecraft, "getMusicManager");
+	}
+
+	float calculateSoundVolume(Object soundInstance) throws Exception {
+		Object engine = soundEngine();
+		Method method = engine.getClass().getDeclaredMethod("calculateVolume",
+				type("net.minecraft.client.resources.sounds.SoundInstance"));
+		return ((Number) invoke(method, engine, soundInstance)).floatValue();
+	}
+
+	Float calculateSourceVolume(float volume, String soundSourceName) throws Exception {
+		Object engine = soundEngine();
+		Class<?> sourceClass = type("net.minecraft.sounds.SoundSource");
+		Method method;
+		try {
+			method = engine.getClass().getDeclaredMethod("calculateVolume", float.class, sourceClass);
+		} catch (NoSuchMethodException pre119) {
+			return null;
+		}
+		Object source = invoke(sourceClass.getMethod("valueOf", String.class), null, soundSourceName);
+		return ((Number) invoke(method, engine, volume, source)).floatValue();
+	}
+
+	Object dummySoundInstance(String soundSourceName) throws Exception {
+		Class<?> sourceClass = type("net.minecraft.sounds.SoundSource");
+		Object source = invoke(sourceClass.getMethod("valueOf", String.class), null, soundSourceName);
+		Class<?> soundManagerClass = type("net.minecraft.client.sounds.SoundManager");
+		Field emptyField = soundManagerClass.getDeclaredField("EMPTY_SOUND");
+		emptyField.setAccessible(true);
+		Object emptySound = emptyField.get(null);
+		Class<?> soundInstanceClass = type("net.minecraft.client.resources.sounds.SoundInstance");
+		return java.lang.reflect.Proxy.newProxyInstance(
+				mod.getClassLoader(),
+				new Class<?>[] {soundInstanceClass},
+				(proxy, method, args) -> {
+					String name = method.getName();
+					if ("getSource".equals(name)) return source;
+					if ("getVolume".equals(name) || "getPitch".equals(name)) return Float.valueOf(1.0f);
+					if ("getSound".equals(name)) return emptySound;
+					if ("hashCode".equals(name)) return Integer.valueOf(System.identityHashCode(proxy));
+					if ("equals".equals(name)) return Boolean.valueOf(args != null && args.length == 1 && proxy == args[0]);
+					if ("toString".equals(name)) return "DummySoundInstance(" + soundSourceName + ")";
+					Class<?> ret = method.getReturnType();
+					if (ret == boolean.class) return Boolean.FALSE;
+					if (ret == byte.class) return Byte.valueOf((byte) 0);
+					if (ret == short.class) return Short.valueOf((short) 0);
+					if (ret == int.class) return Integer.valueOf(0);
+					if (ret == long.class) return Long.valueOf(0L);
+					if (ret == float.class) return Float.valueOf(0f);
+					if (ret == double.class) return Double.valueOf(0d);
+					if (ret == char.class) return Character.valueOf('\0');
+					return null;
+				});
+	}
+
+	float musicSliderVolume() throws Exception {
+		Class<?> sourceClass = type("net.minecraft.sounds.SoundSource");
+		Object music = invoke(sourceClass.getMethod("valueOf", String.class), null, "MUSIC");
+		Object options = read(minecraft, "options");
+		return ((Number) call(options, "getSoundSourceVolume", new Class<?>[] {sourceClass}, music)).floatValue();
 	}
 
 	void logInfo(String message) {

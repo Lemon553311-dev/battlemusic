@@ -3,7 +3,7 @@
 	"minVersion": "0.8",
 	"package": "me.lemon553311.battlemusic.mixin",
 	"compatibilityLevel": "JAVA_8",
-	"client": ["ClientPacketListenerMixin", "ChatSettingsMixin"],
+	"client": ["ClientPacketListenerMixin", "ChatSettingsMixin", "MusicManagerMixin", "SoundEngineMixin", "SoundManagerMixin"],
 	"injectors": {
 		"defaultRequire": 1
 	}

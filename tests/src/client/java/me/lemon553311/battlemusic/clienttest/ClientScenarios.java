@@ -36,6 +36,7 @@ final class ClientScenarios {
 		report.check("chat-warnings", this::testChatWarnings);
 		report.check("optional-and-custom-bosses", this::testOptionalAndCustomBosses);
 		report.check("threshold-los-crossfade", this::testMobThresholdAndCrossfade);
+		report.check("vanilla-music-mute", this::testVanillaMusicMute);
 		report.check("swarm-and-resume", this::testSwarmAndResume);
 		report.check("resume-after-song-end", this::testPlaylistEnd);
 		report.check("contact-mobs", this::testContactMobs);
@@ -802,6 +803,125 @@ final class ClientScenarios {
 		});
 		awaitClosed(heavy);
 		quietForTicks(heavyIndex + 1, 20, "music reopened a line after combat ended");
+	}
+
+	private void testVanillaMusicMute() throws Exception {
+		// Ensure any prior fade finished before measuring baseline.
+		client.await("vanilla music gain at baseline 1.0", 10, () -> {
+			float gain = ((Number) call(client.state(), "getVanillaMusicGain")).floatValue();
+			return gain == 1f && !(Boolean) call(client.state(), "shouldHoldVanillaMusic");
+		});
+
+		Object[] musicSetup = client.onClient(() -> {
+			Object musicManager = client.musicManager();
+			Object soundManager = client.soundManager();
+			Object musicDummy = client.dummySoundInstance("MUSIC");
+			Object recordsDummy = client.dummySoundInstance("RECORDS");
+			RunningClient.field(musicManager, "nextSongDelay").setInt(musicManager, 0);
+			call(musicManager, "tick");
+			Object realMusic = read(musicManager, "currentMusic");
+			boolean realActive = realMusic != null && Boolean.TRUE.equals(
+					call(soundManager, "isActive",
+							new Class<?>[] {client.type("net.minecraft.client.resources.sounds.SoundInstance")},
+							realMusic));
+
+			float baseMusic = client.calculateSoundVolume(musicDummy);
+			float baseRecords = client.calculateSoundVolume(recordsDummy);
+			Float baseSource = client.calculateSourceVolume(1.0f, "MUSIC");
+			float slider = client.musicSliderVolume();
+			require(slider > 0.99f, "Expected Music slider at 1.0, got " + slider);
+			require(baseMusic > 0.99f, "Expected baseline MUSIC volume > 0.99, got " + baseMusic);
+			require(baseRecords > 0.99f, "Expected baseline RECORDS volume > 0.99, got " + baseRecords);
+			require(baseSource == null || baseSource.floatValue() > 0.99f,
+					"Expected baseline source MUSIC volume > 0.99, got " + baseSource);
+			return new Object[] {musicDummy, recordsDummy, realMusic, Boolean.valueOf(realActive)};
+		});
+		Object musicDummy = musicSetup[0];
+		Object recordsDummy = musicSetup[1];
+		Object realMusic = musicSetup[2];
+		boolean realActive = Boolean.TRUE.equals(musicSetup[3]);
+		report.observe("baseline realMusicActive=" + realActive);
+
+		int heavyIndex = audio.count();
+		summonBoss(4);
+		awaitBossAt(4);
+		float[] mid = new float[3];
+		client.await("an intermediate vanilla music fade gain", 15, () -> {
+			float gain = ((Number) call(client.state(), "getVanillaMusicGain")).floatValue();
+			if (gain <= 0.05f || gain >= 0.95f) return false;
+			float calcMusic = client.calculateSoundVolume(musicDummy);
+			float calcRecords = client.calculateSoundVolume(recordsDummy);
+			Float calcSource = client.calculateSourceVolume(1.0f, "MUSIC");
+			float slider = client.musicSliderVolume();
+			require(Math.abs(calcMusic - gain) < 0.02f,
+					"Expected exact 1x scaling mid-fade: gain=" + gain + " calcMusic=" + calcMusic);
+			require(calcSource == null || Math.abs(calcSource.floatValue() - gain) < 0.02f,
+					"Expected exact 1x source scaling mid-fade: gain=" + gain + " calcSource=" + calcSource);
+			require(calcRecords > 0.99f, "RECORDS volume changed during fade: " + calcRecords);
+			require(slider > 0.99f, "Music slider option mutated during fade: " + slider);
+			mid[0] = gain;
+			mid[1] = calcMusic;
+			mid[2] = calcRecords;
+			return true;
+		});
+		report.observe("mid-fade gain=" + mid[0] + " calcMusic=" + mid[1] + " calcRecords=" + mid[2]);
+
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", heavyIndex);
+		client.await("vanilla music gain to reach 0.0", 15, () ->
+				((Number) call(client.state(), "getVanillaMusicGain")).floatValue() == 0f);
+		client.onClient(() -> {
+			float calcMusic = client.calculateSoundVolume(musicDummy);
+			Float calcSource = client.calculateSourceVolume(1.0f, "MUSIC");
+			float calcRecords = client.calculateSoundVolume(recordsDummy);
+			float slider = client.musicSliderVolume();
+			require(calcMusic == 0f, "Expected MUSIC volume 0.0 when muted, got " + calcMusic);
+			require(calcSource == null || calcSource.floatValue() == 0f,
+					"Expected source MUSIC volume 0.0 when muted, got " + calcSource);
+			require(calcRecords > 0.99f, "RECORDS volume changed while muted: " + calcRecords);
+			require(slider > 0.99f, "Music slider option mutated while muted: " + slider);
+			require((Boolean) call(client.state(), "shouldHoldVanillaMusic"), "Expected vanilla music held");
+			if (realActive) {
+				Object soundManager = client.soundManager();
+				boolean stillActive = Boolean.TRUE.equals(call(soundManager, "isActive",
+						new Class<?>[] {client.type("net.minecraft.client.resources.sounds.SoundInstance")},
+						realMusic));
+				float realVol = client.calculateSoundVolume(realMusic);
+				require(stillActive, "Vanilla music channel was stopped instead of muted in place");
+				require(realVol == 0f, "Active vanilla music volume was not 0.0 while muted: " + realVol);
+			}
+
+			Object musicManager = client.musicManager();
+			call(musicManager, "stopPlaying");
+			RunningClient.field(musicManager, "nextSongDelay").setInt(musicManager, 0);
+			call(musicManager, "tick");
+			require(read(musicManager, "currentMusic") == null, "MusicManager.tick() started music while muted");
+			require(((Number) read(musicManager, "nextSongDelay")).intValue() == 0,
+					"MusicManager.tick() modified nextSongDelay while muted");
+			RunningClient.field(musicManager, "nextSongDelay").setInt(musicManager, 12000);
+			report.observe("muted calcMusic=" + calcMusic + " calcRecords=" + calcRecords
+					+ " slider=" + slider + " realStillActive=" + realActive);
+			return null;
+		});
+
+		server.command("kill @e[type=minecraft:wither]");
+		client.await("the Wither to disappear", 15, () -> client.livingEntities("WitherBoss").isEmpty());
+		awaitClosed(heavy);
+		client.await("vanilla music gain to restore to 1.0", 15, () -> {
+			float gain = ((Number) call(client.state(), "getVanillaMusicGain")).floatValue();
+			return gain == 1f && !(Boolean) call(client.state(), "shouldHoldVanillaMusic");
+		});
+		client.onClient(() -> {
+			float restoredMusic = client.calculateSoundVolume(musicDummy);
+			Float restoredSource = client.calculateSourceVolume(1.0f, "MUSIC");
+			require(restoredMusic > 0.99f, "Expected restored MUSIC volume > 0.99, got " + restoredMusic);
+			require(restoredSource == null || restoredSource.floatValue() > 0.99f,
+					"Expected restored source MUSIC volume > 0.99, got " + restoredSource);
+			Object musicManager = client.musicManager();
+			call(musicManager, "stopPlaying");
+			RunningClient.field(musicManager, "nextSongDelay").setInt(musicManager, 12000);
+			report.observe("restored calcMusic=" + restoredMusic);
+			return null;
+		});
 	}
 
 	private void checkLoop(RecordingAudioLine track, boolean heavy) throws Exception {

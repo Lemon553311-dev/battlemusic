@@ -42,7 +42,6 @@ class BattleStateMachineTest {
 	private Path regularTrack;
 	private Path heavyTrack;
 	private long now = 1L;
-	private int vanillaStops;
 
 	@BeforeEach
 	void setUp() throws Exception {
@@ -78,7 +77,8 @@ class BattleStateMachineTest {
 		addAggressiveMob();
 		tick();
 		assertNull(regular.getLoaded());
-		assertEquals(0, vanillaStops);
+		assertEquals(1f, battle.getVanillaMusicGain());
+		assertFalse(battle.shouldHoldVanillaMusic());
 
 		addAggressiveMob();
 		tick();
@@ -86,7 +86,8 @@ class BattleStateMachineTest {
 		tick();
 		assertEquals(regularTrack, regular.getLoaded());
 		assertEquals(1f, regular.getCurrentGain());
-		assertTrue(vanillaStops > 0);
+		assertTrue(battle.getVanillaMusicGain() < 1f);
+		assertTrue(battle.shouldHoldVanillaMusic());
 
 		player.setHealth((float) config.heavyHealthThreshold);
 		tick();
@@ -606,6 +607,103 @@ class BattleStateMachineTest {
 		assertNull(heavy.getLoaded());
 	}
 
+	@Test
+	void vanillaMusicFadesOutDuringBattleAndFadesBackInAfterCombat() {
+		Creeper first = addAggressiveMob();
+		Creeper second = addAggressiveMob();
+		assertEquals(1f, battle.getVanillaMusicGain());
+		assertFalse(battle.shouldHoldVanillaMusic());
+
+		tick(); // start loading track
+		assertEquals(1f, battle.getVanillaMusicGain());
+		assertFalse(battle.shouldHoldVanillaMusic());
+
+		tick(); // activate track (0.5 gain) -> vanilla drops 1.0 -> 0.75
+		assertEquals(0.75f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+		tick();
+		assertEquals(0.5f, battle.getVanillaMusicGain(), 0.0001f);
+		tick();
+		assertEquals(0.25f, battle.getVanillaMusicGain(), 0.0001f);
+		tick();
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		world.removeEntity(first);
+		world.removeEntity(second);
+		tick(); // grace still running (0.25s left)
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+		tick(); // grace ends, battle fades to 0.5
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		tick(); // battle channel stops at 0 -> vanilla fades 0.0 -> 0.25
+		assertEquals(0.25f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+		tick();
+		assertEquals(0.5f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+		tick();
+		assertEquals(0.75f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+		tick();
+		assertEquals(1f, battle.getVanillaMusicGain(), 0.0001f);
+		assertFalse(battle.shouldHoldVanillaMusic());
+	}
+
+	@Test
+	void vanillaMusicStaysMutedWhilePausedAndRestoresOnDisableOrDisconnect() {
+		addAggressiveMob();
+		addAggressiveMob();
+		for (int i = 0; i < 5; i++) tick();
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		for (int i = 0; i < 4; i++) tick(true);
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		config.enabled = false;
+		tick(); // 0.2s disable fade finishes in one 0.25s tick -> vanilla begins fading back
+		assertNull(regular.getLoaded());
+		assertEquals(0.25f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		tick();
+		assertEquals(0.5f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+
+		battle.reset();
+		assertEquals(1f, battle.getVanillaMusicGain(), 0.0001f);
+		assertFalse(battle.shouldHoldVanillaMusic());
+	}
+
+	@Test
+	void vanillaMusicIsNotMutedWithoutPlayableSongs() throws Exception {
+		Files.delete(regularTrack);
+		Files.delete(heavyTrack);
+		library.rescan();
+		addAggressiveMob();
+		addAggressiveMob();
+
+		for (int i = 0; i < 6; i++) tick();
+		assertEquals(1f, battle.getVanillaMusicGain(), 0.0001f);
+		assertFalse(battle.shouldHoldVanillaMusic());
+	}
+
+	@Test
+	void vanillaMusicStaysMutedWhenMinecraftMusicSliderIsZeroDuringBattle() {
+		addAggressiveMob();
+		addAggressiveMob();
+		for (int i = 0; i < 5; i++) tick();
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+
+		for (int i = 0; i < 6; i++) tick(false, 0f);
+		assertEquals(0f, battle.getVanillaMusicGain(), 0.0001f);
+		assertTrue(battle.shouldHoldVanillaMusic());
+	}
+
 	private void fadeOutOfHeavyBattle() {
 		Creeper first = addAggressiveMob();
 		Creeper second = addAggressiveMob();
@@ -649,12 +747,16 @@ class BattleStateMachineTest {
 	}
 
 	private void tick() {
-		tick(false);
+		tick(false, 1f);
 	}
 
 	private void tick(boolean paused) {
+		tick(paused, 1f);
+	}
+
+	private void tick(boolean paused, float musicVolume) {
 		now += STEP_NANOS;
-		battle.onClientTick(player, world, paused, 1f, () -> vanillaStops++);
+		battle.onClientTick(player, world, paused, musicVolume);
 	}
 
 	/** Uses the real fade math while replacing worker playback and its reported frame. */
