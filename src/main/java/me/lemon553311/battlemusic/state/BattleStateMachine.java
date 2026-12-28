@@ -196,8 +196,9 @@ public class BattleStateMachine {
 		}
 		boolean playerCombatHot = playerCombatSecondsLeft > 0.0;
 		if (config.debug && playerCombatHot && !playerCombatWasHot) {
-			BattleMusicClient.debug("PVP TRIGGER: took {} HP from players within {}s (pool={}, combat timeout {}s)",
+			BattleMusicClient.debug("PVP TRIGGER: taken={} HP, dealt={} HP within {}s (pool={}, combat timeout {}s)",
 					String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDamageHp()),
+					String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDealtDamageHp()),
 					config.playerDamageWindowSeconds, config.playerCombatMusicPool, config.playerCombatTimeoutSeconds);
 		}
 		playerCombatWasHot = playerCombatHot;
@@ -534,11 +535,12 @@ public class BattleStateMachine {
 		debugAccum = 0.0;
 		BattleMusicClient.debug(
 				"status: phase={} active={} playingPhase={} | aggro={}/{} signals={} inRange={} boss={} qualifies={} "
-						+ "| pvpDmg={}/{}HP combatHot={} combatLeft={}s | hp={} grace={}s | regGain={} heavyGain={}",
+						+ "| pvpTaken={}HP pvpDealt={}HP thresh={}HP combatHot={} combatLeft={}s | hp={} grace={}s | regGain={} heavyGain={}",
 				phase, battleActive, playingPhase,
 				count, config.aggroMobCount, aggro.getLastAggroSignalCount(), aggro.getLastInRangeCount(),
 				boss, qualifies,
 				String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDamageHp()),
+				String.format(java.util.Locale.ROOT, "%.1f", damage.getRecentDealtDamageHp()),
 				String.format(java.util.Locale.ROOT, "%.1f", config.playerDamageThresholdHp),
 				playerCombatHot,
 				String.format(java.util.Locale.ROOT, "%.1f", playerCombatSecondsLeft),
@@ -546,6 +548,15 @@ public class BattleStateMachine {
 				String.format(java.util.Locale.ROOT, "%.1f", graceSecondsLeft),
 				String.format(java.util.Locale.ROOT, "%.2f", regularChannel.getCurrentGain()),
 				String.format(java.util.Locale.ROOT, "%.2f", heavyChannel.getCurrentGain()));
+	}
+
+	public void onLocalAttack(LocalPlayer attacker, net.minecraft.world.entity.Entity target) {
+		damage.onLocalAttack(attacker, target, clientTick);
+	}
+
+	public void onConfirmedDamageEvent(LocalPlayer self, net.minecraft.world.entity.Entity victim,
+			net.minecraft.world.entity.Entity sourceCause) {
+		damage.onConfirmedDamageEvent(self, victim, sourceCause, clientTick);
 	}
 
 	private double computeDeltaSeconds() {

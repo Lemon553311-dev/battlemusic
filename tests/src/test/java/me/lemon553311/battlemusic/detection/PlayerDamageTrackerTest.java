@@ -520,5 +520,99 @@ class PlayerDamageTrackerTest {
 		config.playerDamageTriggerEnabled = true;
 		tracker.update(self, world, 4); // re-baselines, no spurious hit
 		assertFalse(tracker.receivedThisTick());
+		assertEquals(0.0D, tracker.getRecentDealtDamageHp());
+	}
+
+	@Test
+	void outgoingDamageAloneTriggersWithoutTakingDamage() {
+		tracker.update(self, world, 1);
+		self.attackDamage = 7.0D;
+		self.attackStrengthScale = 1.0F;
+		tracker.onLocalAttack(self, foe, 2);
+		tracker.onConfirmedDamageEvent(self, foe, self, 2);
+		tracker.update(self, world, 2);
+		assertEquals(0.0D, tracker.getRecentDamageHp());
+		assertEquals(7.0D, tracker.getRecentDealtDamageHp());
+		assertTrue(tracker.dealtThisTick());
+		assertTrue(tracker.isTriggered());
+		assertTrue(tracker.consumeCombatRefresh(2, false));
+	}
+
+	@Test
+	void takenAndDealtDamageDoNotSumToTrigger() {
+		tracker.update(self, world, 1);
+		// Take 4 HP (below 6 HP threshold)
+		foe.swinging = true;
+		self.setHealth(16.0F);
+		self.hurtTime = 10;
+		tracker.update(self, world, 2);
+		foe.swinging = false;
+		assertEquals(4.0D, tracker.getRecentDamageHp());
+		assertFalse(tracker.isTriggered());
+
+		// Deal 4 HP (also below 6 HP threshold)
+		self.attackDamage = 4.0D;
+		self.attackStrengthScale = 1.0F;
+		tracker.onLocalAttack(self, foe, 3);
+		tracker.onConfirmedDamageEvent(self, foe, self, 3);
+		tracker.update(self, world, 3);
+		assertEquals(4.0D, tracker.getRecentDamageHp());
+		assertEquals(4.0D, tracker.getRecentDealtDamageHp());
+		assertFalse(tracker.isTriggered(), "Taken and dealt totals must never be summed");
+
+		// Deal 2 more HP -> dealt hits 6.0 -> triggers!
+		self.attackDamage = 2.0D;
+		tracker.onLocalAttack(self, foe, 4);
+		tracker.onConfirmedDamageEvent(self, foe, self, 4);
+		tracker.update(self, world, 4);
+		assertEquals(6.0D, tracker.getRecentDealtDamageHp());
+		assertTrue(tracker.isTriggered());
+	}
+
+	@Test
+	void unconfirmedLocalSwingDoesNotCreditDamage() {
+		tracker.update(self, world, 1);
+		self.attackDamage = 8.0D;
+		tracker.onLocalAttack(self, foe, 2);
+		tracker.update(self, world, 2);
+		tracker.update(self, world, 12);
+		assertEquals(0.0D, tracker.getRecentDealtDamageHp());
+		assertFalse(tracker.isTriggered());
+	}
+
+	@Test
+	void outgoingEstimateAccountsForArmorAndExpires() {
+		foe.armorValue = 15; // full iron
+		foe.armorToughness = 0.0D;
+		tracker.update(self, world, 1);
+		self.attackDamage = 7.0D; // diamond sword
+		self.attackStrengthScale = 1.0F;
+		tracker.onLocalAttack(self, foe, 2);
+		tracker.onConfirmedDamageEvent(self, foe, self, 2);
+		tracker.update(self, world, 2);
+		assertEquals(3.78D, tracker.getRecentDealtDamageHp(), 0.01D);
+		assertFalse(tracker.isTriggered());
+		// Expires after playerDamageWindowSeconds (default 5s = 100 ticks)
+		tracker.update(self, world, 103);
+		assertEquals(0.0D, tracker.getRecentDealtDamageHp());
+	}
+
+	@Test
+	void strengthAndWeaknessAdjustOutgoingMeleeEstimate() {
+		tracker.update(self, world, 1);
+		self.attackDamage = 1.0D; // bare hand base (ATTACK_DAMAGE is not synced for potions)
+		self.attackStrengthScale = 1.0F;
+		self.activeEffects.add(new net.minecraft.world.effect.MobEffectInstance("effect.minecraft.strength", 1));
+		tracker.onLocalAttack(self, foe, 2);
+		tracker.onConfirmedDamageEvent(self, foe, self, 2);
+		tracker.update(self, world, 2);
+		assertEquals(7.0D, tracker.getRecentDealtDamageHp(), 0.01D);
+		assertTrue(tracker.isTriggered());
+
+		self.activeEffects.add(new net.minecraft.world.effect.MobEffectInstance("effect.minecraft.weakness", 0));
+		tracker.onLocalAttack(self, foe, 3);
+		tracker.onConfirmedDamageEvent(self, foe, self, 3);
+		tracker.update(self, world, 3);
+		assertEquals(10.0D, tracker.getRecentDealtDamageHp(), 0.01D); // +3.0 (1 + 6 - 4)
 	}
 }

@@ -69,13 +69,13 @@ final class ClientScenarios {
 		Path heavy = root.resolve("Heavy Battle/heavy.ogg");
 		Path heldRegular = workspace.resolve("held-regular.ogg");
 		Path heldHeavy = workspace.resolve("held-heavy.ogg");
-		toggle("Setup and error warnings in chat", "chatWarnings", true, false);
+		toggle("Setup and error notices in chat", "chatWarnings", true, false);
 		Files.move(heavy, heldHeavy);
 		Files.move(regular, heldRegular);
 		try {
 			quietForTicks(audio.count(), 25, "missing songs triggered playback");
 			require(client.onClient(() -> client.notices("No music found!").isEmpty()), "Warning while muted");
-			toggle("Setup and error warnings in chat", "chatWarnings", false, true);
+			toggle("Setup and error notices in chat", "chatWarnings", false, true);
 			client.await("the empty library tutorial in chat", 10, () -> !client.notices("No music found!").isEmpty());
 			client.onClient(() -> {
 				Object message = client.notices("No music found!").get(0);
@@ -91,8 +91,8 @@ final class ClientScenarios {
 			require(client.onClient(() -> client.notices("No music found!").size() == 1), "Repeated tutorial");
 			song(0, 1, 0, 0.5);
 			Files.move(heldRegular, regular);
-			client.await("a zero Frequency warning", 10, () -> client.notices("Frequency set to zero").size() == 1);
-			report.observe(client.onClient(() -> (String) call(client.notices("Frequency set to zero").get(0), "getString")));
+			client.await("a zero Weight warning", 10, () -> client.notices("Weight set to zero").size() == 1);
+			report.observe(client.onClient(() -> (String) call(client.notices("Weight set to zero").get(0), "getString")));
 		} finally {
 			if (Files.exists(heldRegular)) Files.move(heldRegular, regular);
 			if (Files.exists(heldHeavy)) Files.move(heldHeavy, heavy);
@@ -124,11 +124,11 @@ final class ClientScenarios {
 		server.command("summon minecraft:ravager 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the Ravager", 15, () -> client.livingEntities("Ravager").size() == 1);
 		quietForTicks(start, 20, "a disabled mini-boss started music");
-		toggle("Treat mini-bosses as bosses", "includeMiniBosses", false, true);
+		toggle("Count mini bosses for boss battles", "includeMiniBosses", false, true);
 		RecordingAudioLine mini = awaitTrack("heavy.ogg", start);
 		server.command("kill @e[type=minecraft:ravager]");
 		awaitClosed(mini);
-		toggle("Treat mini-bosses as bosses", "includeMiniBosses", true, false);
+		toggle("Count mini bosses for boss battles", "includeMiniBosses", true, false);
 
 		server.command("summon minecraft:cow 4 100 0.5 {NoAI:1b,NoGravity:1b}");
 		client.await("the configured custom boss", 15, () -> client.livingEntities("Cow").size() == 1);
@@ -488,7 +488,7 @@ final class ClientScenarios {
 				"Heavy must stay latched after healing");
 		server.command("kill @e[type=minecraft:creeper]");
 		awaitClosed(heavy);
-		toggle("Low HP warning", "lowHpWarning", true, false);
+		toggle("Heavy battle HP threshold image splash", "lowHpWarning", true, false);
 		fireLowHpWarning();
 		quietForTicks(audio.count(), 12, "disabled low HP warning started combat");
 		require(audio.cues.size() == 2 && client.onClient(this::activeWarning) == null,
@@ -503,7 +503,7 @@ final class ClientScenarios {
 	private void testOneTotemWarning() throws Exception {
 		toggle("One totem left warning", "oneTotemWarning", true, false);
 		toggle("One totem left warning", "oneTotemWarning", false, true);
-		toggle("Low HP warning", "lowHpWarning", false, true);
+		toggle("Heavy battle HP threshold image splash", "lowHpWarning", false, true);
 		int start = audio.count();
 		server.command("give @a minecraft:totem_of_undying 2");
 		awaitTotems(2);
@@ -632,11 +632,32 @@ final class ClientScenarios {
 			server.command("effect give @a[tag=!subject] minecraft:strength 60 1 true");
 			testStrongHit(opponent, 4, false);
 			testStrongHit(opponent, 5, true);
-			server.command("effect clear @a[tag=subject]", "kick @a[tag=!subject] Duel complete");
+			testOutgoingHit();
+			server.command("effect clear @a", "kick @a[tag=!subject] Duel complete");
 		}
 		client.await("opponent to leave", 20, () -> client.livingEntities("RemotePlayer").isEmpty());
 		toggle("Seek Mode", "seekMode", true, false);
 		heal();
+	}
+
+	private void testOutgoingHit() throws Exception {
+		heal();
+		server.command("effect clear @a", "tp @a[tag=subject] 0.5 100 0.5 180 0",
+				"tp @a[tag=!subject] 0.5 100 -1.5 0 0",
+				"effect give @a[tag=subject] minecraft:strength 60 1 true");
+		client.await("a clean PvP damage window before outgoing hit", 15,
+				() -> recentDamage() == 0.0 && recentDealtDamage() == 0.0 && combatLeft() == 0.0);
+		int start = audio.count();
+		client.prepareHit();
+		client.onClient(() -> {
+			client.attack();
+			return null;
+		});
+		client.await("outgoing PvP hit to trigger combat", 12,
+				() -> recentDealtDamage() >= 6.0 && recentDamage() == 0.0 && combatLeft() > 0);
+		report.observe(client.onClient(client::snapshot));
+		RecordingAudioLine heavy = awaitTrack("heavy.ogg", start);
+		awaitPvpEnd(heavy);
 	}
 
 	private void testStrongHit(Opponent opponent, int index, boolean absorbed) throws Exception {
@@ -676,6 +697,10 @@ final class ClientScenarios {
 
 	private double recentDamage() throws Exception {
 		return ((Number) call(read(client.state(), "damage"), "getRecentDamageHp")).doubleValue();
+	}
+
+	private double recentDealtDamage() throws Exception {
+		return ((Number) call(read(client.state(), "damage"), "getRecentDealtDamageHp")).doubleValue();
 	}
 
 	private double combatLeft() throws Exception {
@@ -724,10 +749,10 @@ final class ClientScenarios {
 		summonCreeper(5);
 		awaitCreepers(2);
 		client.await("invalid timestamp rejection and empty pool notice", 12, () ->
-				client.notices("regular.ogg has an invalid Heavy starts at timestamp").size() == 1
-						&& client.notices("No playable Seek Mode songs.").size() == 1
+				client.notices("regular.ogg has an invalid split point timestamp").size() == 1
+						&& client.notices("No configured Seek Mode songs.").size() == 1
 						&& ((java.util.Map<?, ?>) read(client.state(), "battleSeekPoints")).isEmpty());
-		report.observe(client.onClient(() -> (String) call(client.notices("No playable Seek Mode songs.").get(0), "getString")));
+		report.observe(client.onClient(() -> (String) call(client.notices("No configured Seek Mode songs.").get(0), "getString")));
 		quietForTicks(start, 25, "invalid split played audio or fell back to the playlist");
 		require(client.onClient(() -> call(client.library(), "playableRegularCount").equals(1)),
 				"Bad timestamp blacklisted a valid file");

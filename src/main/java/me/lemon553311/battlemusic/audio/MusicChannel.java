@@ -157,7 +157,7 @@ public class MusicChannel {
 		long length = version.size();
 		if (!version.isRegularFile() || length <= 0 || length > MAX_OGG_BYTES) {
 			if (MusicLibrary.markUnplayable(path, version)) {
-				BattleMusicClient.LOGGER.warn("Skipping {} ({} bytes). Expected a nonempty Ogg file up to {} MiB.",
+				BattleMusicClient.LOGGER.warn("Skipping {} ({} bytes). Expected a nonempty .ogg file up to {} MiB.",
 						path, length, MAX_OGG_BYTES / (1024 * 1024));
 			}
 			return null;
@@ -612,15 +612,12 @@ public class MusicChannel {
 		encoded.duplicate().get(header);
 		if (new String(header, StandardCharsets.ISO_8859_1).contains("OpusHead")) {
 			BattleMusicClient.LOGGER.warn(
-					"[{}] '{}' is an Ogg OPUS file, not Ogg VORBIS, so it cannot be played. "
-							+ "Re-encode it, e.g.: ffmpeg -i \"{}\" -c:a libvorbis \"{}\" . "
-							+ "Skipping this file until the file or music folder changes.",
-					name, path.getFileName(), path.getFileName(),
-					path.getFileName().toString().replaceFirst("\\.ogg$", "") + "-vorbis.ogg");
+					"[{}] '{}' is an .ogg OPUS file, not .ogg VORBIS, and cannot be played. "
+							+ "Audio files must be in the .ogg Vorbis file format.",
+					name, path.getFileName());
 		} else {
 			BattleMusicClient.LOGGER.warn(
-					"[{}] '{}' could not be decoded as Ogg Vorbis (corrupt file, or another format renamed to .ogg?). "
-							+ "Skipping this file until the file or music folder changes.",
+					"[{}] '{}' could not be decoded as Ogg Vorbis (corrupt file, or another format renamed to .ogg?)",
 					name, path.getFileName());
 		}
 	}

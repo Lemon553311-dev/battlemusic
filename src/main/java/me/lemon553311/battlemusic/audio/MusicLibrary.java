@@ -94,16 +94,13 @@ public class MusicLibrary {
 		try {
 			Files.createDirectories(root.resolve(REGULAR_DIR));
 			Files.createDirectories(root.resolve(HEAVY_DIR));
-			Path readme = root.resolve("PUT_YOUR_MUSIC_HERE.txt");
+			Path readme = root.resolve("PUT_YOUR_MUSIC_HERE_README.txt");
 			if (!Files.exists(readme)) {
 				Files.write(readme,
-						("Drop .ogg files into 'Regular Battle' and 'Heavy Battle'.\n"
-								+ "The song will be picked at random if there's multiple files.\n"
+						("Drop .ogg files into 'Regular Battle' and 'Heavy Battle' folders.\n"
+								+ "Songs will be picked at random.\n"
 								+ "\n"
-								+ "IMPORTANT: files must be Ogg VORBIS. Many .ogg files from YouTube\n"
-								+ "rippers / online converters are actually Ogg OPUS and will not play\n"
-								+ "(the game log will tell you when that happens). Convert with:\n"
-								+ "  ffmpeg -i \"input.ogg\" -c:a libvorbis \"output.ogg\"").getBytes(StandardCharsets.UTF_8));
+								+ "IMPORTANT: audio file format must be .ogg VORBIS!!!!").getBytes(StandardCharsets.UTF_8));
 			}
 		} catch (IOException e) {
 			BattleMusicClient.LOGGER.warn("Could not create music folders", e);
