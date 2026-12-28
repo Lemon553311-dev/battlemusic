@@ -1,6 +1,7 @@
 package net.minecraft.client.player;
 
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 
@@ -8,12 +9,52 @@ import net.minecraft.world.phys.AABB;
 public class LocalPlayer extends Player {
 	private float health = 20.0F;
 	private float absorption;
-	public int hurtTime = 0;
 	public float fallDistance = 0.0F;
+	public double attackDamage = 1.0D;
+	public float attackStrengthScale = 1.0F;
+	public boolean onGround = true;
+	public boolean climbable = false;
+	public boolean inWater = false;
+	public boolean passenger = false;
+	public boolean sprinting = false;
 	private boolean onFire = false;
 	private boolean inLava = false;
 	private DamageSource lastDamageSource;
 	private AABB boundingBox = new AABB(-1.0D, -1.0D, -1.0D, 1.0D, 1.0D, 1.0D);
+
+	@Override
+	public double getAttributeValue(Object attribute) {
+		if (Attributes.ATTACK_DAMAGE.equals(attribute)) return attackDamage;
+		return super.getAttributeValue(attribute);
+	}
+
+	public float getAttackStrengthScale(float adjustTicks) {
+		return attackStrengthScale;
+	}
+
+	public boolean onGround() {
+		return onGround;
+	}
+
+	public boolean isOnGround() {
+		return onGround;
+	}
+
+	public boolean onClimbable() {
+		return climbable;
+	}
+
+	public boolean isInWater() {
+		return inWater;
+	}
+
+	public boolean isPassenger() {
+		return passenger;
+	}
+
+	public boolean isSprinting() {
+		return sprinting;
+	}
 
 	public float getHealth() {
 		return health;

@@ -12,7 +12,7 @@ public class AudioEngine {
 		try {
 			initFailed = false;
 			ready = true;
-			BattleMusicClient.LOGGER.info("Battle music audio engine ready (Java Sound, independent of Minecraft audio)");
+			BattleMusicClient.LOGGER.info("Battle music audio engine ready (Java Sound)");
 		} catch (Throwable t) {
 			ready = false;
 			initFailed = true;

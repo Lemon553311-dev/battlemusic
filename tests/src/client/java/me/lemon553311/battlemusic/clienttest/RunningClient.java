@@ -194,6 +194,7 @@ final class RunningClient {
 		result.append(" phase=").append(read(state, "phase"));
 		result.append(" aggro=").append(call(read(state, "aggro"), "getAggroCount"));
 		result.append(" pvpHP=").append(call(read(state, "damage"), "getRecentDamageHp"));
+		result.append(" pvpDealtHP=").append(call(read(state, "damage"), "getRecentDealtDamageHp"));
 		result.append(" pvpSeconds=").append(read(state, "playerCombatSecondsLeft"));
 		result.append(" grace=").append(read(state, "graceSecondsLeft"));
 		result.append(" vanillaGain=").append(call(state, "getVanillaMusicGain"));
@@ -415,7 +416,7 @@ final class RunningClient {
 			if (tab.equals("Songs")) {
 				Object toggle = onClient(() -> read(entry("Seek Mode"), "buttonWidget"));
 				onClient(() -> {
-					Object split = songEntry("[Seek Mode] Heavy starts at (m:ss)");
+					Object split = songEntry("[Seek Mode] Split point (m:ss)");
 					require(Boolean.FALSE.equals(call(split, "isEditable")), "Split editable with Seek Mode off");
 					press(toggle);
 					require(Boolean.TRUE.equals(call(split, "isEditable")), "Seek Mode failed to enable split");
@@ -557,12 +558,12 @@ final class RunningClient {
 				"Expected sub-category Volume IntSlider = 100");
 		require("0:00".equals(call(subEntries.get("Start at (m:ss)"), "getValue")),
 				"Expected Start at (m:ss) = 0:00");
-		require("0:00.5".equals(call(subEntries.get("[Seek Mode] Heavy starts at (m:ss)"), "getValue")),
-				"Expected sub-category StringListEntry Heavy starts at (m:ss) = 0:00.5");
-		require(Integer.valueOf(50).equals(call(subEntries.get("Frequency"), "getValue")),
-				"Expected sub-category Frequency IntSlider = 50");
+		require("0:00.5".equals(call(subEntries.get("[Seek Mode] Split point (m:ss)"), "getValue")),
+				"Expected sub-category StringListEntry Split point (m:ss) = 0:00.5");
+		require(Integer.valueOf(50).equals(call(subEntries.get("Weight"), "getValue")),
+				"Expected sub-category Weight IntSlider = 50");
 
-		Object poolEntry = entries.get("Music used during PvP");
+		Object poolEntry = entries.get("PvP music folders (music pool)");
 		require(poolEntry != null, "Missing EnumSelector entry PvP music pool");
 		Object beforePool = call(poolEntry, "getValue");
 		Object poolButton = read(poolEntry, "buttonWidget");
@@ -599,8 +600,9 @@ final class RunningClient {
 
 	private void checkWarningTab(Map<?, ?> categories) throws Exception {
 		boolean folderFound = false;
-		List<String> controls = new ArrayList<>(Arrays.asList("Enable warning cues", "Low HP warning",
-				"One totem left warning", "Cue volume", "Image size", "Start transparency",
+		List<String> controls = new ArrayList<>(Arrays.asList("Enable warning cues",
+				"Heavy battle HP threshold image splash",
+				"One totem left warning", "Sound cue volume", "Image size", "Start transparency",
 				"End transparency", "Transition (seconds)", "Hold (seconds)", "Final fade-out (seconds)"));
 		for (Map.Entry<?, ?> category : categories.entrySet()) {
 			String name = (String) call(category.getKey(), "getString");

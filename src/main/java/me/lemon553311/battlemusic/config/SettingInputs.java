@@ -78,7 +78,7 @@ final class SettingInputs {
 					}, client);
 				}
 				if (!ready) return Optional.of("Checking the song duration.");
-				if (format == null) return Optional.of("Could not read this Ogg Vorbis track.");
+				if (format == null) return Optional.of("Could not read this file.");
 				if (!format.supportsSeek(seconds)) {
 					return Optional.of("Choose a point before " + timestamp(format.durationSeconds()) + ".");
 				}

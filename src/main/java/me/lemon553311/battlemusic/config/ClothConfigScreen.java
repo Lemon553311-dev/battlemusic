@@ -82,23 +82,23 @@ public final class ClothConfigScreen {
 		// General
 		ConfigCategory general = builder.getOrCreateCategory(txt("General"));
 		if (c.usingRecoveryDefaults()) {
-			general.addEntry(eb.startTextDescription(txt("Could not read battlemusic.json. Defaults are in use. "
-					+ "Saving creates a .bak copy of the original in your config folder before replacing it.")
+			general.addEntry(eb.startTextDescription(txt("Could not read battlemusic.json config file! Using default settings for now.\n"
+					+ "Saving backs up the failing config file in the same folder with a .bak extension.")
 					.withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
 		}
 		general.addEntry(eb.startBooleanToggle(txt("Enabled"), c.enabled)
 				.setDefaultValue(true)
-				.setTooltip(txt("Master on/off switch for the whole mod."))
+				.setTooltip(txt("Enable or disable battle music entirely."))
 				.setSaveConsumer(v -> c.enabled = v)
 				.build());
-		general.addEntry(eb.startBooleanToggle(txt("Setup and error warnings in chat"), c.chatWarnings)
+		general.addEntry(eb.startBooleanToggle(txt("Setup and error notices in chat"), c.chatWarnings)
 				.setDefaultValue(true)
-				.setTooltip(txt("Show setup tips, missing files and playback errors in your chat. Warning cues and logging stay independent."))
+				.setTooltip(txt("Enable or disable setup tips and error notices in in-game chat."))
 				.setSaveConsumer(v -> c.chatWarnings = v)
 				.build());
 		general.addEntry(eb.startBooleanToggle(txt("Debug logging"), c.debug)
 				.setDefaultValue(false)
-				.setTooltip(txt("Verbose [DBG] logging to the game log, for troubleshooting."))
+				.setTooltip(txt("Enable or disable debug logging mode"))
 				.setSaveConsumer(v -> c.debug = v)
 				.build());
 
@@ -108,19 +108,19 @@ public final class ClothConfigScreen {
 		ConfigCategory detection = builder.getOrCreateCategory(txt("Detection"));
 		detection.addEntry(roundedSlider(eb, "Detection radius (blocks)", c.detectionRadius, 1, 128,
 				v -> c.detectionRadius = v).setDefaultValue(25)
-				.setTooltip(txt("How far around you mobs are checked for aggro."))
+				.setTooltip(txt("Aggroed mob scan radius"))
 				.build());
 		detection.addEntry(roundedSlider(eb, "Aggroed mobs to start battle", c.aggroMobCount, 1, 50,
 				v -> c.aggroMobCount = v).setDefaultValue(5)
-				.setTooltip(txt("How many mobs must be aggroed on you (within the radius) to start battle music."))
+				.setTooltip(txt("Number of mobs that must be targeting you to begin battle music"))
 				.build());
 		detection.addEntry(roundedSlider(eb, "Head-aim tolerance (degrees)", c.headAimToleranceDegrees, 1, 180,
 				v -> c.headAimToleranceDegrees = v).setDefaultValue(60)
-				.setTooltip(txt("How directly a mob must face you to count as aiming at you. Lower = stricter."))
+				.setTooltip(txt("How directly a mob must face you to count as aggroed. (Lower = stricter, false positive prevention measure)"))
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Require line of sight"), c.requireLineOfSight)
 				.setDefaultValue(true)
-				.setTooltip(txt("Only count a mob if it has an unobstructed line of sight to you."))
+				.setTooltip(txt("Count a mob as aggroed only if it has no block obstruction to you"))
 				.setSaveConsumer(v -> c.requireLineOfSight = v)
 				.build());
 		detection.addEntry(eb.startDoubleField(txt("Aggro stickiness (seconds)"), c.aggroStickinessSeconds)
@@ -131,27 +131,27 @@ public final class ClothConfigScreen {
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Require active engagement"), c.requireActiveEngagement)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, mobs that just stand near you (stuck, out of reach, or only looking around) stop keeping the music going, it sustains only while mobs are actually approaching, circling, or attacking. Turn off for the old behavior, where any nearby hostile facing you keeps it alive."))
+				.setTooltip(txt("Best effort guess whether the mobs are targeting and actively endangering you. Off = any hostile mob facing you is counted as aggroed."))
 				.setSaveConsumer(v -> c.requireActiveEngagement = v)
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Count attacking neutral mobs"), c.includeAttackingNeutrals)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, normally-neutral mobs (wolves, iron golems, etc.) that are actively attacking you count toward a battle too. Detected from their actual attacks, so a calm animal nearby never triggers it."))
+				.setTooltip(txt("Count neutral mobs (wolves, iron golems, etc.) when they swing at or shoot at you"))
 				.setSaveConsumer(v -> c.includeAttackingNeutrals = v)
 				.build());
-		detection.addEntry(eb.startBooleanToggle(txt("Ranged attacks count as engagement"), c.rangedAttacksCountAsEngagement)
+		detection.addEntry(eb.startBooleanToggle(txt("Ranged mobs active engagement"), c.rangedAttacksCountAsEngagement)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, a mob shooting projectiles at you (skeleton, drowned, etc.) stays engaged even while standing still, so a perched archer keeps the music going. Only matters when Require active engagement is on."))
+				.setTooltip(txt("Best effort guess to whether a ranged attacker is actively targeting and attacking you. Requires active engagement to be enabled."))
 				.setSaveConsumer(v -> c.rangedAttacksCountAsEngagement = v)
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Engagement requires approach"), c.engagementRequiresClosing)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, only mobs genuinely closing in count as moving; a mob fidgeting or pacing at a steady distance (e.g. stuck below a tree you climbed) no longer keeps the music alive. Only matters when Require active engagement is on."))
+				.setTooltip(txt("Best effort guess to see whether a mob is actively attacking you and endangering you by checking if it's stuck or you are out of reach for it to attack (aka you're safe). Requires active engagement to be enabled."))
 				.setSaveConsumer(v -> c.engagementRequiresClosing = v)
 				.build());
 		detection.addEntry(eb.startBooleanToggle(txt("Check vertical aim"), c.headAimChecksPitch)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, a mob that can only crane near-straight up or down at you (you're on a pillar or up a tree it can't reach) is not counted as looking at you."))
+				.setTooltip(txt("Ignore mobs that aren't looking up or down toward your height"))
 				.setSaveConsumer(v -> c.headAimChecksPitch = v)
 				.build());
 
@@ -161,56 +161,55 @@ public final class ClothConfigScreen {
 		heavy.addEntry(roundedSlider(eb, "Heavy HP threshold", c.heavyHealthThreshold, 0, 40,
 				v -> c.heavyHealthThreshold = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
-				.setTooltip(txt("At or below this health, a mob battle becomes Heavy. Low health alone does not start a fight."))
+				.setTooltip(txt("Begin heavy battle if your health is at or below this threshold (triggers only if a battle is already on-going)"))
 				.build());
 		heavy.addEntry(roundedSlider(eb, "Aggroed mobs to force heavy", c.heavyAggroMobCount, 1, 50,
 				v -> c.heavyAggroMobCount = v).setDefaultValue(15)
-				.setTooltip(txt("This many attackers start Heavy even at full health. Set above the regular mob threshold to reserve Heavy for swarms."))
+				.setTooltip(txt("Begin heavy battle if this many mobs are targeting you (set this above the regular battle mob requirement!)"))
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("Regular -> Heavy crossfade (seconds)"), c.heavyCrossfadeSeconds)
 				.setDefaultValue(2.0).setMin(0.0).setMax(30.0)
-				.setTooltip(txt("With Seek Mode off, how long the regular and heavy tracks overlap "
-						+ "when a battle escalates. 0 = instant switch."))
+				.setTooltip(txt("Crossfade time (volume swaps) between two songs switching from regular to heavy battle."))
 				.setSaveConsumer(v -> c.heavyCrossfadeSeconds = v)
 				.build());
 
 		// PvP combat trigger
 		heading(heavy, eb, "PvP Combat");
-		heavy.addEntry(eb.startTextDescription(txt("Take enough damage from players to start the selected pool. PvP ignores Seek Mode.")).build());
+		heavy.addEntry(eb.startTextDescription(txt("Deal or take enough damage against other players to start battle music")).build());
 		heavy.addEntry(eb.startBooleanToggle(txt("Enable PvP music"), c.playerDamageTriggerEnabled)
 				.setDefaultValue(true)
-				.setTooltip(txt("Player damage can start music even when no mobs are nearby. Damage you deal does not count."))
+				.setTooltip(txt("Enable or disable PvP battle music trigger"))
 				.setSaveConsumer(v -> c.playerDamageTriggerEnabled = v)
 				.build());
-		heavy.addEntry(roundedSlider(eb, "Damage required to trigger PvP music", c.playerDamageThresholdHp, 1, 40,
+		heavy.addEntry(roundedSlider(eb, "PvP damage threshold", c.playerDamageThresholdHp, 1, 40,
 				v -> c.playerDamageThresholdHp = v).setDefaultValue(6)
 				.setTextGetter(v -> txt(v + " HP (" + (v / 2.0) + " hearts)"))
-				.setTooltip(txt("Total damage taken from players during the rolling window, including damage absorbed by extra hearts."))
+				.setTooltip(txt("How much damage must be taken OR dealt to other players to trigger PvP battle music. Counted separately, not added together."))
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("Damage accumulation window (seconds)"), c.playerDamageWindowSeconds)
 				.setDefaultValue(5.0).setMin(0.5).setMax(60.0)
-				.setTooltip(txt("Hits older than this stop counting toward the threshold."))
+				.setTooltip(txt("How much time window do you or others get to deal the threshold damage to trigger PvP music"))
 				.setSaveConsumer(v -> c.playerDamageWindowSeconds = v)
 				.build());
 		heavy.addEntry(eb.startDoubleField(txt("PvP combat timeout (seconds)"), c.playerCombatTimeoutSeconds)
 				.setDefaultValue(15.0).setMin(1.0).setMax(600.0)
-				.setTooltip(txt("Each hit from a player restarts this timer. When it runs out, PvP music fades unless another fight is active."))
+				.setTooltip(txt("For how long should the music play while there's no damage dealt or taken"))
 				.setSaveConsumer(v -> c.playerCombatTimeoutSeconds = v)
 				.build());
-		heavy.addEntry(eb.startEnumSelector(txt("Music used during PvP"),
+		heavy.addEntry(eb.startEnumSelector(txt("PvP music folders (music pool)"),
 						BattleMusicConfig.PvpMusicPool.class,
 						c.playerCombatMusicPool == null ? BattleMusicConfig.PvpMusicPool.HEAVY : c.playerCombatMusicPool)
 				.setDefaultValue(BattleMusicConfig.PvpMusicPool.HEAVY)
 				.setEnumNameProvider(v -> {
 					BattleMusicConfig.PvpMusicPool p = (BattleMusicConfig.PvpMusicPool) v;
 					switch (p) {
-						case REGULAR: return txt("Regular Battle");
-						case BOTH: return txt("Regular + Heavy");
+						case REGULAR: return txt("Use Regular Battle");
+						case BOTH: return txt("Use both Regular and Heavy");
 						case HEAVY:
-						default: return txt("Heavy Battle");
+						default: return txt("Use Heavy Battle");
 					}
 				})
-				.setTooltip(txt("Play full tracks from the selected pool using Start at. Seek Mode splits are ignored, even for Heavy Battle."))
+				.setTooltip(txt("From which folders should the PvP music be picked. (Seek Mode does not manage PvP music and is completely independent!)"))
 				.setSaveConsumer(v -> c.playerCombatMusicPool = v)
 				.build());
 
@@ -218,11 +217,11 @@ public final class ClothConfigScreen {
 		ConfigCategory boss = builder.getOrCreateCategory(txt("Bosses"));
 		boss.addEntry(roundedSlider(eb, "Boss detection radius (blocks)", c.bossRadius, 1, 256,
 				v -> c.bossRadius = v).setDefaultValue(48)
-				.setTooltip(txt("Detection radius used for bosses (Warden, Ender Dragon, Wither, etc.). Bosses force heavy battle."))
+				.setTooltip(txt("Detection radius for bosses (Warden, Ender Dragon, Wither, etc.). Boss battles always play Heavy Battle."))
 				.build());
-		boss.addEntry(eb.startBooleanToggle(txt("Treat mini-bosses as bosses"), c.includeMiniBosses)
+		boss.addEntry(eb.startBooleanToggle(txt("Count mini bosses for boss battles"), c.includeMiniBosses)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, Elder Guardian, Ravager, Evoker and Piglin Brute count as bosses: any one nearby forces heavy battle using the boss radius."))
+				.setTooltip(txt("Elder Guardians, Ravagers, Evokers, Piglin Brutes are counted as bosses"))
 				.setSaveConsumer(v -> c.includeMiniBosses = v)
 				.build());
 
@@ -239,7 +238,7 @@ public final class ClothConfigScreen {
 				.build());
 		fades.addEntry(eb.startDoubleField(txt("Fade-out duration (seconds)"), c.fadeOutDurationSeconds)
 				.setDefaultValue(7.0).setMin(0.05).setMax(60.0)
-				.setTooltip(txt("Length of the fade-out itself."))
+				.setTooltip(txt("Length of the fade-out where the music goes to 0% volume"))
 				.setSaveConsumer(v -> c.fadeOutDurationSeconds = v)
 				.build());
 		fades.addEntry(eb.startDoubleField(txt("Fade-in duration (seconds)"), c.fadeInDurationSeconds)
@@ -252,17 +251,17 @@ public final class ClothConfigScreen {
 		heading(fades, eb, "Battle Resume");
 		fades.addEntry(eb.startBooleanToggle(txt("Resume enabled"), c.battleResumeEnabled)
 				.setDefaultValue(true)
-				.setTooltip(txt("When on, a battle that starts soon after the last one continues the track where it faded out, instead of restarting from the beginning."))
+				.setTooltip(txt("Keep the adrenaline going! Any battle triggers that start again in this window will pick up from the last played song at that time it stopped."))
 				.setSaveConsumer(v -> c.battleResumeEnabled = v)
 				.build());
 		fades.addEntry(eb.startDoubleField(txt("Resume window (seconds)"), c.resumeWithinSeconds)
 				.setDefaultValue(30.0).setMin(0.0).setMax(600.0)
-				.setTooltip(txt("Time from the start of fade-out to resume a song. If it finishes, the lower mob threshold still applies and a new song plays."))
+				.setTooltip(txt("How much time should be allowed for another battle to be counted as a resumed battle"))
 				.setSaveConsumer(v -> c.resumeWithinSeconds = v)
 				.build());
 		fades.addEntry(roundedSlider(eb, "Resume-window mobs to continue", c.resumeAggroMobCount, 1, 50,
 				v -> c.resumeAggroMobCount = v).setDefaultValue(3)
-				.setTooltip(txt("After a mob or boss fight, this many attackers can restart music during the resume window. This setting can only lower the usual threshold."))
+				.setTooltip(txt("Number of mobs that must be targeting you while in the resume window. Keep it fun :)"))
 				.build());
 
 		return builder.build();
@@ -279,59 +278,58 @@ public final class ClothConfigScreen {
 		ConfigCategory tab = builder.getOrCreateCategory(txt("Warning cues"));
 		tab.addEntry(eb.startBooleanToggle(txt("Enable warning cues"), c.warningCuesEnabled)
 				.setDefaultValue(false)
-				.setTooltip(txt("Enable the selected image flashes and shared warning sound."))
+				.setTooltip(txt("Enable or disable warning cues and image flashes during battles"))
 				.setSaveConsumer(v -> c.warningCuesEnabled = v).build());
 
-		tab.addEntry(eb.startTextDescription(txt("Replace the empty files directly in battlemusic. "
-				+ "Keep the exact names below. Leave a file empty to skip it."))
+		tab.addEntry(eb.startTextDescription(txt("In the battlemusic folder, replace the empty png and ogg (Vorbis!!) files with the images and sounds you want to use. "
+				+ "The file names must match the originals.\n"
+				+ "As for where you get the images... well... get creative!"))
 				.build());
 		MusicLibrary library = BattleMusicClient.library();
 		if (library != null) {
 			tab.addEntry(eb.startTextDescription(ClientChat.fileLink(library.getRootFolder(), "[ Open battlemusic folder ]")).build());
 		}
-		tab.addEntry(eb.startTextDescription(txt(WarningFiles.LOW_HP + "  •  Low HP image\n"
-				+ WarningFiles.ONE_TOTEM + "  •  One totem left image\n"
-				+ WarningFiles.SOUND + "  •  Shared Ogg Vorbis sound")
+		tab.addEntry(eb.startTextDescription(txt(WarningFiles.LOW_HP + "  •  Heavy battle HP threshold splash image\n"
+				+ WarningFiles.ONE_TOTEM + "  •  One totem left splash image\n"
+				+ WarningFiles.SOUND + "  •  Sound effect for both")
 				.withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
-		tab.addEntry(eb.startBooleanToggle(txt("Low HP warning"), c.lowHpWarning)
+		tab.addEntry(eb.startBooleanToggle(txt("Heavy battle HP threshold image splash"), c.lowHpWarning)
 				.setDefaultValue(true)
-				.setTooltip(txt("Triggers when low health starts or escalates a Heavy battle. "
-						+ "Set the Heavy HP threshold under Heavy Battle & PvP."))
+				.setTooltip(txt("Triggers when the set Heavy battle HP threshold is hit"))
 				.setSaveConsumer(v -> c.lowHpWarning = v).build());
 		tab.addEntry(eb.startBooleanToggle(txt("One totem left warning"), c.oneTotemWarning)
 				.setDefaultValue(true)
-				.setTooltip(txt("Triggers when using a totem leaves you with one spare, even outside combat."))
+				.setTooltip(txt("Triggers when you are at your last totem. (After using your second last totem)"))
 				.setSaveConsumer(v -> c.oneTotemWarning = v).build());
 
-		tab.addEntry(eb.startIntSlider(txt("Cue volume"), c.warningVolumePercent, 0, 100)
+		tab.addEntry(eb.startIntSlider(txt("Sound cue volume"), c.warningVolumePercent, 0, 100)
 				.setDefaultValue(100).setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Multiplies Minecraft's master volume. Set to 0% for images only."))
+				.setTooltip(txt("Sound cue volume relative to master volume"))
 				.setSaveConsumer(v -> c.warningVolumePercent = v).build());
 		tab.addEntry(eb.startTextDescription(txt("Image flash").withStyle(s -> s.withColor(ChatFormatting.GOLD))).build());
 		tab.addEntry(eb.startIntSlider(txt("Image size"), c.warningScalePercent, 0, 100)
 				.setDefaultValue(40).setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Fit the centered image within this share of the screen without stretching. "
-						+ "Set to 0% for sound only."))
+				.setTooltip(txt("Image size relative to the resolution of the screen, where 100% is the entire screen."))
 				.setSaveConsumer(v -> c.warningScalePercent = v).build());
 		tab.addEntry(eb.startIntSlider(txt("Start transparency"), c.warningStartTransparency, 0, 100)
 				.setDefaultValue(80).setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Transparency when the image first appears. 0% is opaque and 100% is invisible."))
+				.setTooltip(txt("Transparency of the image at the start, where 0% is fully solid and 100% is fully invisible."))
 				.setSaveConsumer(v -> c.warningStartTransparency = v).build());
 		tab.addEntry(eb.startIntSlider(txt("End transparency"), c.warningEndTransparency, 0, 100)
 				.setDefaultValue(30).setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Transparency before the final fade to invisible."))
+				.setTooltip(txt("Transparency to reach before the \"final fade\" of the image. (If you have no idea what this means, experiment!)"))
 				.setSaveConsumer(v -> c.warningEndTransparency = v).build());
 		tab.addEntry(eb.startDoubleField(txt("Transition (seconds)"), c.warningTransitionSeconds)
 				.setDefaultValue(3.0).setMin(0.0).setMax(60.0)
-				.setTooltip(txt("Time to move from start to end transparency. Zero skips the transition."))
+				.setTooltip(txt("How long should the transparency change from start to end"))
 				.setSaveConsumer(v -> c.warningTransitionSeconds = v).build());
 		tab.addEntry(eb.startDoubleField(txt("Hold (seconds)"), c.warningHoldSeconds)
 				.setDefaultValue(0.0).setMin(0.0).setMax(60.0)
-				.setTooltip(txt("Time to stay at the end transparency before fading out."))
+				.setTooltip(txt("How long to stay at the end transparency before going to the final fade-out"))
 				.setSaveConsumer(v -> c.warningHoldSeconds = v).build());
 		tab.addEntry(eb.startDoubleField(txt("Final fade-out (seconds)"), c.warningFadeSeconds)
 				.setDefaultValue(1.0).setMin(0.0).setMax(60.0)
-				.setTooltip(txt("Time to fade completely away. Zero removes the image immediately after the hold."))
+				.setTooltip(txt("How long should the final fade out be. (Essentially time to reach transparency 100%/invisible)"))
 				.setSaveConsumer(v -> c.warningFadeSeconds = v).build());
 	}
 
@@ -342,13 +340,13 @@ public final class ClothConfigScreen {
 
 		BossIds(BattleMusicConfig c) {
 			super(txt("Extra boss entity IDs"), new ArrayList<>(c.extraBossIds), true,
-					() -> Optional.of(new Component[]{txt("Add a mob by its registry ID, for example minecraft:elder_guardian.")}),
+					() -> Optional.of(new Component[]{txt("Add mob IDs for scanning, for example minecraft:elder_guardian")}),
 					values -> {
 						c.extraBossIds = new ArrayList<>();
 						for (String id : values) if (!id.trim().isEmpty()) c.extraBossIds.add(id.trim());
 					}, ArrayList::new, txt("Reset"), false, true, true, BossId::new);
 			setAddTooltip(txt("Add entity ID"));
-			setRemoveTooltip(txt("Remove selected entity ID"));
+			setRemoveTooltip(txt("Remove entity ID"));
 		}
 
 		@Override public BossIds self() { return this; }
@@ -417,15 +415,15 @@ public final class ClothConfigScreen {
 		}
 		lib.rescanIfChanged();
 		songs.addEntry(eb.startTextDescription(ClientChat.fileLink(lib.getRootFolder(), "[ Open music folder ]")
-				.append(txt("   Add Ogg Vorbis files to either playlist.").withStyle(s -> s.withColor(ChatFormatting.WHITE).withUnderlined(false)))).build());
+				.append(txt("   Move .ogg Vorbis audio files into any of the two folders").withStyle(s -> s.withColor(ChatFormatting.WHITE).withUnderlined(false)))).build());
 
 		AbstractConfigListEntry<Boolean> seek = eb.startBooleanToggle(txt("Seek Mode"), c.seekMode)
 				.setDefaultValue(false)
-				.setTooltip(txt("Off uses separate playlists. On picks a song with a Heavy timestamp from either folder. "
-						+ "The Heavy section loops until the battle ends, even after you heal. PvP always plays full tracks."))
+				.setTooltip(txt("Each song you want to use for Seek Mode must be manually configured with a split point. Unconfigured songs will not be played."))
 				.setSaveConsumer(v -> c.seekMode = v).build();
 		songs.addEntry(seek);
-		songs.addEntry(eb.startTextDescription(txt("Split one song into two loops. Regular plays before the timestamp, Heavy after. PvP plays the full song.")).build());
+		songs.addEntry(eb.startTextDescription(txt("Alternative playback mode: Seek mode. Instead of two playlists for regular and heavy battle, have one song be both.\n"
+				+ "Each song must be manually configured with a split point, where the part of the song before the split is regular battle and after the splitting point the heavy battle. (Essentially a song cut)")).build());
 
 		addFolderSongs(songs, eb, c, lib, false, seek);
 		addFolderSongs(songs, eb, c, lib, true, seek);
@@ -443,7 +441,7 @@ public final class ClothConfigScreen {
 					else c.regularFolderVolume = v / 100.0;
 				}).setDefaultValue(100)
 				.setTextGetter(v -> txt(v + "%"))
-				.setTooltip(txt("Multiplies the volume of every song in this folder. 100% keeps the original level."))
+				.setTooltip(txt("Change the folder volume relative to the song's current volume"))
 				.build());
 		if (tracks.isEmpty()) {
 			songs.addEntry(eb.startTextDescription(txt("Empty   ").withStyle(s -> s.withColor(ChatFormatting.GRAY))
@@ -455,7 +453,7 @@ public final class ClothConfigScreen {
 			String start = SettingInputs.timestamp(savedStart(c, key));
 			kids.add(eb.startStrField(txt("Start at (m:ss)"), start)
 					.setDefaultValue("0:00")
-					.setTooltip(txt("Start full tracks here, including PvP. Use 0:00 for the beginning or a time like 3:12.5."))
+					.setTooltip(txt("Start timestamp for full songs (Regular, Heavy with Seek Mode off, and PvP)"))
 					.setErrorSupplier(v -> SettingInputs.startError(v).map(ClothConfigScreen::txt))
 					.setSaveConsumer(SettingInputs.onChange(start, v -> setting(c, key).startSeconds = SettingInputs.parseTimestamp(v)))
 					.build());
@@ -464,11 +462,10 @@ public final class ClothConfigScreen {
 			String initial = savedSeek == null ? "" : SettingInputs.timestamp(savedSeek);
 			Function<String, Optional<String>> validate = SettingInputs.seekValidator(initial,
 					() -> MusicChannel.inspectTrack(path), Minecraft.getInstance()::execute);
-			StringListEntry split = new StringListEntry(txt("[Seek Mode] Heavy starts at (m:ss)"), initial,
+			StringListEntry split = new StringListEntry(txt("[Seek Mode] Split point (m:ss)"), initial,
 					txt("Reset"), () -> "", SettingInputs.onChange(initial, v -> {
 						if (seek.getValue()) setting(c, key).seekSeconds = SettingInputs.parseTimestamp(v);
-					}), () -> Optional.of(new Component[]{txt("Enable Seek Mode to set a split like 3:12 or 3:12.5. "
-							+ "Leave blank to skip this song in Seek Mode.")})) {
+					}), () -> Optional.of(new Component[]{txt("Split the song in two for Seek Mode. Time before the split point is regular battle and after is heavy battle.")})) {
 				@Override public boolean isEditable() {
 					return seek.getValue() && super.isEditable();
 				}
@@ -479,15 +476,14 @@ public final class ClothConfigScreen {
 			kids.add(roundedSlider(eb, "Volume", savedVolume(c, key) * 100, 0, 200,
 					v -> setting(c, key).volume = v / 100.0).setDefaultValue(100)
 					.setTextGetter(v -> txt(v + "%"))
-					.setTooltip(txt("Adjust this song on top of the folder volume.")).build());
-			kids.add(roundedSlider(eb, "Frequency", savedWeight(c, key), 0, 100,
+					.build());
+			kids.add(roundedSlider(eb, "Weight", savedWeight(c, key), 0, 100,
 					v -> setting(c, key).weight = v).setDefaultValue(50)
 					.setTextGetter(v -> txt(v == 0 ? "Never" : "Weight " + v))
-					.setTooltip(txt("Higher weights favor a song. Immediate repeats are avoided when possible. Zero excludes the song. "
-							+ "Seek Mode compares songs with timestamps across both folders.")).build());
+					.setTooltip(txt("Increase the chance of this song to be played when a battle starts")).build());
 
 			boolean unreadable = !MusicLibrary.isPlayable(path) || !Files.isReadable(path);
-			String status = unreadable ? "Unavailable" : path.toFile().length() == 0 ? "Empty"
+			String status = unreadable ? "Error" : path.toFile().length() == 0 ? "File is empty"
 					: savedWeight(c, key) == 0 ? "Off" : null;
 			MutableComponent label = txt("♪ " + path.getFileName()).withStyle(s -> s.withColor(ChatFormatting.WHITE));
 			if (status != null) label.append(txt("   " + status).withStyle(s -> s.withColor(ChatFormatting.RED)));

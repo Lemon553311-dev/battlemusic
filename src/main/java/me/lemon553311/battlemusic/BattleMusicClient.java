@@ -85,7 +85,7 @@ public class BattleMusicClient implements ClientModInitializer {
 		warningCues = new WarningCues(config, library.getRootFolder(), audioEngine);
 		warningCues.init();
 
-		LOGGER.info("Battle Music initialised. Music folder: {} ({} regular, {} heavy track(s) found)",
+		LOGGER.info("Battle Music initialized. Music folder: {} ({} regular, {} heavy track(s) found)",
 				library.getRootFolder(), library.regularCount(), library.heavyCount());
 		LOGGER.info("Battle Music config: enabled={}, debug={}, aggroMobCount={}, detectionRadius={}, "
 						+ "heavyHealthThreshold={}, bossRadius={}, requireLineOfSight={} | "
@@ -173,6 +173,21 @@ public class BattleMusicClient implements ClientModInitializer {
 
 	public static void onTotemActivation(LocalPlayer player) {
 		if (warningCues != null) warningCues.onTotemActivation(player);
+	}
+
+	public static void onLocalPlayerAttack(net.minecraft.world.entity.player.Player attacker,
+			net.minecraft.world.entity.Entity target) {
+		if (stateMachine != null && attacker instanceof LocalPlayer) {
+			stateMachine.onLocalAttack((LocalPlayer) attacker, target);
+		}
+	}
+
+	public static void onConfirmedDamageEvent(net.minecraft.world.entity.Entity victim,
+			net.minecraft.world.entity.Entity sourceCause) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (stateMachine != null && player != null) {
+			stateMachine.onConfirmedDamageEvent(player, victim, sourceCause);
+		}
 	}
 
 	public static void onHeavyFromLowHp() {

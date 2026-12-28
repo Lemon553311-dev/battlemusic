@@ -21,8 +21,8 @@ import java.nio.file.Path;
 /** Local system messages. Never send commands, filenames or paths to the server. */
 public final class ClientChat {
 	private static final String ISSUES = "https://github.com/Lemon553311-dev/battlemusic/issues/new";
-	private static final String SEEK_HELP = "No playable Seek Mode songs. In the Battle Music settings \"Songs\" tab, "
-			+ "set a valid \"Heavy starts at\" timestamp and a Frequency greater than zero for an Ogg Vorbis track.";
+	private static final String SEEK_HELP = "No configured Seek Mode songs. In Battle Music settings for any song, "
+			+ "set a valid split point timestamp and a weight greater than zero or disable Seek Mode.";
 	private static ClickEvent settings;
 
 	private ClientChat() {}
@@ -51,26 +51,24 @@ public final class ClientChat {
 			case EMPTY:
 				message.append("No music found! Move .ogg (Vorbis) audio files into the battlemusic/ folder. ")
 						.append(fileLink(music, "[Open Folder]"))
-						.append("\nShort tutorial\nBy default, battle music plays from Regular Battle/ when at least 5 enemy mobs "
+						.append("\n\nShort tutorial:\nBy default, battle music plays from Regular Battle/ when at least 5 enemy mobs "
 								+ "target you. With lots of mobs or low HP, music from Heavy Battle/ plays. "
 								+ "Put your tracks in those subfolders. Check out the mod settings to tune it how you like. ")
 						.append(settingsLink());
 				break;
 			case ZERO_FREQUENCY:
-				message.append("All songs have their Frequency set to zero. In Songs, raise Frequency above zero "
-						+ "on at least one track so it can play. ").append(settingsLink());
+				message.append("All songs have their Weight set to zero. No music can play! ").append(settingsLink());
 				break;
 			case EMPTY_SEEK:
 				message.append(SEEK_HELP + " ").append(settingsLink());
 				break;
 			case BAD_SEEK:
-				message.append(file.getFileName() + " has an invalid Heavy starts at timestamp. "
-						+ "Use a point inside the song. ").append(settingsLink());
+				message.append(file.getFileName() + " has an invalid split point timestamp. ").append(settingsLink());
 				break;
 			case BAD_TRACK:
 			case PLAYBACK:
 				message.append("Could not play " + file.getFileName() + (problem == ChatWarnings.Problem.BAD_TRACK
-						? ". Check that it is Ogg Vorbis and see the game log. " : ". See the game log for details. "))
+						? ". Tracks must be in the .ogg Vorbis file format. See the game log. " : ". See the game log for details. "))
 						.append(fileLink(music, "[Open battle music folder]")).append(" ")
 						.append(fileLink(logs.resolve("latest.log"), "[Open latest.log]"));
 				break;
