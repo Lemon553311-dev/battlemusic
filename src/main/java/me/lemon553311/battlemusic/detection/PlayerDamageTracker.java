@@ -19,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 
 /**
@@ -151,13 +152,13 @@ public class PlayerDamageTracker {
 		lastAttackTargetId = victim.getId();
 		lastAttackTick = now;
 		lastAttackEstimateHp = estimateMeleeDamage(attacker, victim);
-		//? if <1.19.4 {
+		//? if <1.20 {
 		/*lastRemoteHurtTime.put(victim.getId(), victim.hurtTime);
 		*///?}
 	}
 
 	/**
-	 * Record a server-confirmed damage event (1.19.4+). Only credits outgoing PvP
+	 * Record a server-confirmed damage event (1.20+). Only credits outgoing PvP
 	 * when the local player is the cause and the victim is another player.
 	 */
 	public void onConfirmedDamageEvent(LocalPlayer self, Entity victim, Entity sourceCause, long now) {
@@ -190,8 +191,19 @@ public class PlayerDamageTracker {
 
 	private static double estimateMeleeDamage(LocalPlayer attacker, Player victim) {
 		double base = attacker.getAttributeValue(Attributes.ATTACK_DAMAGE);
+		// Attributes.ATTACK_DAMAGE is not synced for potion effects on vanilla clients,
+		// so read Strength/Weakness directly via description ID (stable across versions).
+		double effectBonus = 0.0;
+		for (MobEffectInstance effect : attacker.getActiveEffects()) {
+			String id = effect.getDescriptionId();
+			if ("effect.minecraft.strength".equals(id)) {
+				effectBonus += 3.0 * (effect.getAmplifier() + 1);
+			} else if ("effect.minecraft.weakness".equals(id)) {
+				effectBonus -= 4.0 * (effect.getAmplifier() + 1);
+			}
+		}
 		float charge = attacker.getAttackStrengthScale(0.5F);
-		double raw = base * (0.2 + charge * charge * 0.8);
+		double raw = Math.max(0.0, base + effectBonus) * (0.2 + charge * charge * 0.8);
 		//? if >=1.20 {
 		boolean onGround = attacker.onGround();
 		//?} else {
@@ -259,7 +271,7 @@ public class PlayerDamageTracker {
 				|| (pendingHit.hurt && hurt == 0))) {
 			pendingHit = null;
 		}
-		//? if <1.19.4 {
+		//? if <1.20 {
 		/*if (lastAttackTargetId != -1) {
 			if (now - lastAttackTick > LATENCY_TICKS) {
 				lastRemoteHurtTime.remove(lastAttackTargetId);

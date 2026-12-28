@@ -596,4 +596,23 @@ class PlayerDamageTrackerTest {
 		tracker.update(self, world, 103);
 		assertEquals(0.0D, tracker.getRecentDealtDamageHp());
 	}
+
+	@Test
+	void strengthAndWeaknessAdjustOutgoingMeleeEstimate() {
+		tracker.update(self, world, 1);
+		self.attackDamage = 1.0D; // bare hand base (ATTACK_DAMAGE is not synced for potions)
+		self.attackStrengthScale = 1.0F;
+		self.activeEffects.add(new net.minecraft.world.effect.MobEffectInstance("effect.minecraft.strength", 1));
+		tracker.onLocalAttack(self, foe, 2);
+		tracker.onConfirmedDamageEvent(self, foe, self, 2);
+		tracker.update(self, world, 2);
+		assertEquals(7.0D, tracker.getRecentDealtDamageHp(), 0.01D);
+		assertTrue(tracker.isTriggered());
+
+		self.activeEffects.add(new net.minecraft.world.effect.MobEffectInstance("effect.minecraft.weakness", 0));
+		tracker.onLocalAttack(self, foe, 3);
+		tracker.onConfirmedDamageEvent(self, foe, self, 3);
+		tracker.update(self, world, 3);
+		assertEquals(10.0D, tracker.getRecentDealtDamageHp(), 0.01D); // +3.0 (1 + 6 - 4)
+	}
 }

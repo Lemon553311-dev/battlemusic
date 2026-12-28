@@ -3,7 +3,7 @@ package me.lemon553311.battlemusic.mixin;
 import me.lemon553311.battlemusic.BattleMusicClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
-//? if >=1.19.4 {
+//? if >=1.20 {
 import net.minecraft.network.protocol.game.ClientboundDamageEventPacket;
 import net.minecraft.world.entity.Entity;
 //?}
@@ -26,7 +26,7 @@ abstract class ClientPacketListenerMixin {
 		}
 	}
 
-	//? if >=1.19.4 {
+	//? if >=1.20 {
 	@Inject(method = "handleDamageEvent", at = @At("RETURN"))
 	private void battlemusic$onDamageEvent(ClientboundDamageEventPacket packet, CallbackInfo ci) {
 		Minecraft client = Minecraft.getInstance();

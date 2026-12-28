@@ -1,9 +1,13 @@
 package net.minecraft.client.player;
 
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 
 /** Test stand-in: every client-visible damage/state field is settable. */
 public class LocalPlayer extends Player {
@@ -17,10 +21,15 @@ public class LocalPlayer extends Player {
 	public boolean inWater = false;
 	public boolean passenger = false;
 	public boolean sprinting = false;
+	public final List<MobEffectInstance> activeEffects = new ArrayList<>();
 	private boolean onFire = false;
 	private boolean inLava = false;
 	private DamageSource lastDamageSource;
 	private AABB boundingBox = new AABB(-1.0D, -1.0D, -1.0D, 1.0D, 1.0D, 1.0D);
+
+	public Collection<MobEffectInstance> getActiveEffects() {
+		return activeEffects;
+	}
 
 	@Override
 	public double getAttributeValue(Object attribute) {
