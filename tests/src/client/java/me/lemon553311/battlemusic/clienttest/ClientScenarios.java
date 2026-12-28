@@ -649,7 +649,10 @@ final class ClientScenarios {
 				() -> recentDamage() == 0.0 && recentDealtDamage() == 0.0 && combatLeft() == 0.0);
 		int start = audio.count();
 		client.prepareHit();
-		client.onClient(client::attack);
+		client.onClient(() -> {
+			client.attack();
+			return null;
+		});
 		client.await("outgoing PvP hit to trigger combat", 12,
 				() -> recentDealtDamage() >= 6.0 && recentDamage() == 0.0 && combatLeft() > 0);
 		report.observe(client.onClient(client::snapshot));
