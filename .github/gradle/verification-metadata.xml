@@ -14892,6 +14892,17 @@
         <sha256 value="d56bfcfda899d9188d3472500233e5370b6f5b96b07b85f7dca299ea499a34ba" />
       </artifact>
     </component>
+    <component group="org.lwjgl" name="lwjgl-shaderc" version="3.4.3-mojang-2026.5-rc1">
+      <artifact name="lwjgl-shaderc-3.4.3-mojang-2026.5-rc1-natives-linux.jar">
+        <sha256 value="bd8b35b10e64a3e0bd15cc24e25a4a6d32bd12a2e3cf05ca3f4b791923136e70" />
+      </artifact>
+      <artifact name="lwjgl-shaderc-3.4.3-mojang-2026.5-rc1.jar">
+        <sha256 value="3f0b782760a5cc57581c80660fc13f7a0aa3e579530784d33b791ed6d279cac1" />
+      </artifact>
+      <artifact name="lwjgl-shaderc-3.4.3-mojang-2026.5-rc1.pom">
+        <sha256 value="ea6cbd3aa2381c93e57706df84cc2a1def6d82fab1312bd84e23425a58b226e1" />
+      </artifact>
+    </component>
     <component group="org.lwjgl" name="lwjgl-spvc" version="3.4.1">
       <artifact name="lwjgl-spvc-3.4.1-natives-linux.jar">
         <sha256 value="2d7a220d7ca6f12a9df2c7f86d5136d017e4268621a9c4471e32f86b5d9f2f3c" />
