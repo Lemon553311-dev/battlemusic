@@ -2,7 +2,7 @@
 
 ## What this is
 
-Client-side Minecraft mod ("Battle Music", package `me.lemon553311.battlemusic`). ONE source tree in `src/main/java` produces **32 jars** via [Stonecutter](https://stonecutter.kikugie.dev/). There are 16 Fabric, 6 Forge and 10 NeoForge targets spanning Minecraft 1.16.5–26.4.
+Client-side Minecraft mod ("Battle Music", package `me.lemon553311.battlemusic`). ONE source tree in `src/main/java` produces **32 jars** via [Stonecutter](https://stonecutter.kikugie.dev/). There are 16 Fabric, 6 Forge and 10 NeoForge targets spanning Minecraft 1.16.5–26.4.1.
 
 ## Testing and verification
 

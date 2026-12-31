@@ -193,9 +193,9 @@ deps.cloth_config = "26.3.158"
 mod.java_compat = ">=25"
 
 ["26.4-fabric"]
-mod.mc_compat = "26.4"
+mod.mc_compat = "~26.4"
 mod.loader_compat = ">=0.20.0"
-mod.mc_releases = "26.4"
+mod.mc_releases = "26.4,26.4.1"
 deps.fabric_loader = "0.20.1"
 deps.fabric_api = "0.169.3+26.4"
 deps.modmenu = "22.0.0-rc.1"
@@ -399,11 +399,11 @@ mod.java_compat = ">=25"
 
 ["26.4-neoforge"]
 mod.mc_compat = "26.4"
-mod.mc_releases = "26.4"
+mod.mc_releases = "26.4,26.4.1"
 deps.neoforge = "26.4.0.21-beta"
 deps.cloth_config = "26.4.162"
 # First version providing RenderHudEvent.Post.
 mod.loader_range = "[26.4.0.6-beta,26.5)"
-mod.mc_range_maven = "[26.4]"
+mod.mc_range_maven = "[26.4,26.4.1]"
 mod.client_side_only_line = "clientSideOnly=true"
 mod.java_compat = ">=25"
